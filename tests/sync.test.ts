@@ -123,7 +123,7 @@ describe("sync", () => {
   test("a public repository, a bad key, and a read-only key are refused in plain words, and nothing is sent", async () => {
     const { g, http } = github(), a = await device(); await a.add("Lab Program");
     g.private = false; await expect(connect(a.db, http, now, "me/data", KEY)).rejects.toThrow("is public"); expect(getState(a.db)).toBeNull(); expect(g.file).toBeNull();
-    g.private = true; await expect(connect(a.db, http, now, "me/data", "github_pat_another_key_0000000")).rejects.toThrow("no longer accepts this key"); await expect(connect(a.db, http, now, "me/other", KEY)).rejects.toThrow("can't see me/other"); await expect(connect(a.db, http, now, "not a repo", KEY)).rejects.toThrow("name/repository");
+    g.private = true; await expect(connect(a.db, http, now, "me/data", "github_pat_another_key_0000000")).rejects.toThrow("doesn't accept this key"); await expect(connect(a.db, http, now, "me/other", KEY)).rejects.toThrow("can't see me/other"); await expect(connect(a.db, http, now, "not a repo", KEY)).rejects.toThrow("name/repository");
     g.canWrite = false; await expect(connect(a.db, http, now, "me/data", KEY)).rejects.toThrow("can't save to it"); expect(getState(a.db)!.error).toMatch("can't save");
     disconnect(a.db); expect(getState(a.db)).toBeNull(); expect(a.titles()).toEqual(["Lab Program"]);
   });

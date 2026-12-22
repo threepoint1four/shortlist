@@ -152,7 +152,8 @@ export function dataRoutes(app: Hono, ctx: Ctx) {
     const id = newId();
     insert(db, "sources", { id, kind, label: (label || conf.query || a.name).slice(0, 100), config: JSON.stringify(conf), created_at: iso(ctx) });
     const r = await runDiscovery(ctx, id); // try it now, so a mistake shows up right away
-    return c.json({ ...settingsView(ctx), result: r.text });
+    const name = one(db, "SELECT label FROM sources WHERE id=?", id)!.label;
+    return c.json({ ...settingsView(ctx), result: r.failed.length || r.checked ? r.text : `Added ${name}. It has no internships listed right now, and it's checked every day` });
   });
   app.patch("/api/sources/:id", async (c) => { const b = await body(c); patch(db, "sources", c.req.param("id"), { ...(typeof b.enabled === "boolean" && { enabled: b.enabled ? 1 : 0 }), ...(b.label && { label: String(b.label).slice(0, 100) }) }); return c.json(settingsView(ctx)); });
   app.delete("/api/sources/:id", (c) => { run(db, "DELETE FROM sources WHERE id=?", c.req.param("id")); return c.json(settingsView(ctx)); });

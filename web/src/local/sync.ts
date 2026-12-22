@@ -127,7 +127,7 @@ async function call(http: Http, s: Pick<SyncState, "token">, path: string, init:
   let r: Response;
   try { r = await http(`https://api.github.com${path}`, { ...init, cache: "no-store", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${s.token}`, "x-github-api-version": "2022-11-28", ...init.headers } }); }
   catch { throw new UserError("GitHub couldn't be reached. Your changes are saved here and will sync later.", 503); }
-  if (r.status === 401) throw new UserError("GitHub no longer accepts this key. It may have expired. Make a new one and connect again.", 400);
+  if (r.status === 401) throw new UserError("GitHub doesn't accept this key. It may have expired. Make a new one and connect again.", 400);
   if (r.status === 429 || (r.status === 403 && r.headers.get("x-ratelimit-remaining") === "0")) throw new UserError("GitHub asked to slow down. Syncing will try again soon.", 503);
   return r;
 }
