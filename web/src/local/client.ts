@@ -11,7 +11,7 @@ worker.onmessage = (e: MessageEvent) => {
     open.get(m.answer.id)?.(m.answer); open.delete(m.answer.id);
     if (stale && !open.size) { stale = false; setTimeout(refresh); }
   } else if (m.changed) { stale = open.size > 0; refresh(); } // answers already on their way may predate the change, so look again after them
-  else if (m.broken) fail("Shortlist couldn't open its storage in this browser. Reload the page. If that doesn't help, update your browser.");
+  else if (m.broken) fail(m.broken === "download" ? "Shortlist couldn't finish loading. Check your connection, then reload the page." : "Shortlist couldn't open its storage in this browser. Reload the page. If that doesn't help, update your browser.");
 };
 const fail = (why: string) => { broken = why; for (const [id, done] of open) done({ id, to: "", status: 500, type: "", text: JSON.stringify({ error: why }) }); open.clear(); };
 worker.onerror = () => fail("Shortlist couldn't start in this browser. It needs a current version of Safari, Chrome, Edge, or Firefox.");

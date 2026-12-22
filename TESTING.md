@@ -1,6 +1,6 @@
 # What was tested
 
-Last run December 21, 2026, on macOS with Node 22.18 and Chrome. All 91 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 26 checks of the browser version.
+Last run December 21, 2026, on macOS with Node 22.18 and Chrome. All 91 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 27 checks of the browser version.
 
 The browser checks used a separate demo database with 532 made-up opportunities: long titles, several seasons, undated research leads, and 58 items in one status.
 
@@ -39,6 +39,7 @@ These checks serve the built site the way GitHub Pages does, with made-up listin
 | A list from the computer version comes across once, however often the file is read | Pass | Rules and browser, and with a real list of 70 items, compared field by field |
 | A laptop and a phone end up with the same list: separate edits combine, deletes carry over, an edit beats a delete, and nothing keeps bouncing between them | Pass | Rules and browser, with the stand-in |
 | A public repository or a bad key is refused in plain words, and the key is never in the saved file | Pass | Rules and browser |
+| A connection that drops while the app loads is tried again, and a dead one is explained | Pass | Browser |
 | Without a connection, an open page keeps working and saving | Pass | Browser. Opening the page fresh does need a connection |
 | Shortened postings lead to the same decision as full ones | Pass | 1,397 real postings, five profiles: no change in who can apply |
 | A source that fails keeps the day before's listings; if all fail, nothing is published | Pass | Rules |

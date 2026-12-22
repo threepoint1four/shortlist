@@ -29,8 +29,12 @@ const say = (n: Note) => bus.postMessage(n), changed = () => { page({ changed: t
 
 // ---------- the database ----------
 
+/** The database program is a download of its own, so a dropped connection gets a few more tries. */
+async function engine() {
+  for (let i = 0; ; i++) try { return await sqlite3InitModule(); } catch { if (i === 3) throw new Error("download"); await new Promise((r) => setTimeout(r, 500 * 2 ** i)); }
+}
 async function open(): Promise<{ db: DB; kept: boolean }> {
-  const sqlite = await sqlite3InitModule();
+  const sqlite = await engine();
   let raw, kept = true;
   try {
     // A tab that just closed can take a moment to let go of the files.
