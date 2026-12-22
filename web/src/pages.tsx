@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, Clock, Ellipsis, EyeOff, Pencil, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, Circle, Clock, Ellipsis, EyeOff, Pencil, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { CATEGORIES, EVENT_TYPES, STATUSES, STATUS_KEYS, type Match, type OppItem, type Status } from "../../shared/model.ts";
 import { addDays, formatDate, formatTime, relativeDate, weekday } from "../../shared/dates.ts";
 import type { CalendarEntry } from "../../server/opps.ts";
 import type { Suggestion } from "../../server/gmail.ts";
 import { A, WEB, act, ago, api, go, openItem, plural, typing, useApi, useDebounced, useMedia, useStored, when } from "./lib.tsx";
 import { Button, DateLabel, Empty, IconButton, Loading, OrgMark, Popover, MenuItem, Problem, QuickFilters, StageMark, type Quick } from "./ui.tsx";
-import { ApplyLink, RowActions, markApplied, remove, snooze, type Target } from "./actions.tsx";
+import { ApplyLink, MarkBox, RowActions, actOn, markApplied, remove, snooze, useHeld, type Target } from "./actions.tsx";
 import { openAdd } from "./add.tsx";
 
 type RunInfo = { last: { at: string; summary: string } | null; next: string | null; running: boolean };
@@ -54,16 +54,19 @@ const place = (l: string) => l.replace(/\s*\([^)]*\)?/g, "").split(";")[0]!.trim
 const facts = (m: Match) => <small>{[m.organization, place(m.location), m.season, m.compensation].filter(Boolean).join(", ")}</small>;
 const dates = (m: Match, today: string) => m.deadline && <>Deadline {formatDate(m.deadline.date, today)}{m.deadline.confirmed ? "" : " (not confirmed)"}. </>;
 export function MatchRow({ m, today, compact, onOrg }: { m: Match; today: string; compact?: boolean; onOrg?: (org: string) => void }) {
-  const lib = m.from === "library", t = asTarget(m), send = (action: string, text: string, extra = {}) => act(api(`/discover/${m.id}`, "POST", { action, ...extra }), text), week = addDays(today, 7);
-  return <li className={`match${compact ? " compact" : ""}`}><OrgMark name={m.organization || m.title} /><div className="match-body">
+  const lib = m.from === "library", t = asTarget(m), send = (action: string, text: string, extra = {}) => act(actOn(m.id, action, extra), text), week = addDays(today, 7);
+  return <li className={`match${compact ? " compact" : ""}${m.mark ? " marked" : ""}`}><OrgMark name={m.organization || m.title} /><div className="match-body">
     <div className="match-top">{lib ? <button type="button" className="match-title" onClick={() => openItem(m.id)}>{m.title}</button> : <a className="match-title" href={m.url} target="_blank" rel="noreferrer">{m.title}</a>}{m.isNew && !compact && <span className="new">New</span>}</div>
     {facts(m)}
     <p>{m.weak ? <><b>{m.weak}.</b> {m.reason}</> : m.reason}{lib && m.deadline && compact && ` Deadline ${formatDate(m.deadline.date, today)}.`}</p>
     {compact && !m.checks.length ? null : m.checks.length > 0 ? <p className="check-first"><b>Check first:</b> {m.checks.slice(0, compact ? 2 : 4).map((x) => x.replace(/\.$/, "")).join(". ")}.</p> : <p className="confirmed"><Check size={13} />{lib ? "Eligibility and timing confirmed" : "Eligibility and timing confirmed by the listing"}</p>}
-    {m.similarTo && <p className="check-first">Might be the same as {m.similarTo.id ? <button type="button" className="link" onClick={() => openItem(m.similarTo!.id)}>{m.similarTo.title}</button> : m.similarTo.title}.</p>}
+    {m.similarTo && !m.mark && <p className="check-first">{m.similarTo.mark === "applied" ? "You applied to " : "Might be the same as "}{m.similarTo.id ? <button type="button" className="link" onClick={() => openItem(m.similarTo!.id)}>{m.similarTo.title}</button> : m.similarTo.title}{m.similarTo.mark === "applied" ? ", which might be the same" : m.similarTo.mark ? ", which is on your list" : ""}.</p>}
     {!compact && <small className="source">{dates(m, today)}From <a href={m.evidenceUrl} target="_blank" rel="noreferrer">{m.source}</a>, checked {ago(m.checkedAt)}.{!!m.more && onOrg && <> <button type="button" className="link" onClick={() => onOrg(m.organization)}>{m.more} more at {m.organization}</button></>}</small>}
-  </div><div className="row-actions">
-    <ApplyLink t={t} kind="plain" /><Button kind="quiet" icon={<Check size={15} />} aria-label={`Mark ${m.title} as applied`} title="Mark as applied today" onClick={() => markApplied([t])}><span>Applied</span></Button>
+  </div>{m.mark && m.opportunityId ? <div className="row-actions">
+    {m.mark !== "applied" && <ApplyLink t={t} kind="plain" />}<MarkBox mark={m.mark} id={m.opportunityId} row={m.id} title={m.title} />
+    {m.mark !== "applied" && <Button kind="quiet" icon={<Circle size={15} />} aria-label={`Mark ${m.title} as applied`} title="Mark as applied today" onClick={() => markApplied([t])}><span>I applied</span></Button>}
+  </div> : <div className="row-actions">
+    <ApplyLink t={t} kind="plain" /><Button kind="quiet" icon={<Circle size={15} />} aria-label={`Mark ${m.title} as applied`} title="Mark as applied today" onClick={() => markApplied([t])}><span>I applied</span></Button>
     {!lib && !compact && <Button kind="quiet" icon={<Bookmark size={15} />} aria-label={`Save ${m.title}`} title="Put it on your list" onClick={() => send("shortlist", "Saved to your list")}><span>Save</span></Button>}
     <IconButton label={lib ? `Delete ${m.title}` : `Not for me: ${m.title}`} title={lib ? "Delete" : "Not for me"} onClick={() => remove([t])}><Trash2 size={16} /></IconButton>
     <Popover label={`More for ${m.title}`} button={(p) => <IconButton label={`More for ${m.title}`} {...p} title="More"><Ellipsis size={16} /></IconButton>}>{(close) => <>
@@ -72,32 +75,33 @@ export function MatchRow({ m, today, compact, onOrg }: { m: Match; today: string
       <MenuItem icon={<Clock size={15} />} onClick={() => { close(); void (lib ? snooze(m, week, today) : send("snooze", `Snoozed until ${formatDate(week, today)}`, { until: week })); }}>Snooze a week</MenuItem>
       {!lib && <MenuItem icon={<X size={15} />} onClick={() => { close(); void send("dismiss", "Removed"); }}>Remove just this one<small>Won't affect other listings</small></MenuItem>}
       {!lib && m.organization && <MenuItem icon={<EyeOff size={15} />} onClick={() => { close(); void send("hide_org", `Hid everything from ${m.organization}`); }}>Hide {m.organization}<small>You can bring it back from Removed</small></MenuItem>}</>}</Popover>
-  </div></li>;
+  </div>}</li>;
 }
 
 export function Discover() {
   const [view, setView] = useStored<"picks" | "all">("discover:view", "picks"), [text, setText] = useState(""), q = useDebounced(text.trim());
-  const [cat, setCat] = useStored("discover:category", ""), [sort, setSort] = useStored("discover:sort", "match"), [state, setState] = useState("new"), [n, setN] = useState(20), [quick, setQuick] = useStored<Quick>("discover:quick", { audience: "", area: "" });
+  const [cat, setCat] = useStored("discover:category", ""), [sort, setSort] = useStored("discover:sort", "match"), [state, setState] = useState("new"), [quick, setQuick] = useStored<Quick>("discover:quick", { audience: "", area: "" });
   const query = { category: cat, sort, state, view: q ? "all" : view, q, ...quick }, narrowed = !!(quick.audience || quick.area || cat || q);
-  const { data: d, error, refetch } = useApi<{ items: Match[]; total: number; counts: Record<string, number>; today: string; runs: RunInfo }>(`/discover?${new URLSearchParams({ ...query, limit: String(Math.min(n, 50)) })}`);
-  const [more, setMore] = useState<Match[]>([]), running = !!d?.runs.running;
-  useEffect(() => setMore([]), [cat, sort, state, quick, view, q, d?.total]);
+  // How far you've opened this list. A different search or filter starts from the top, and nothing you do to a row changes it.
+  const key = JSON.stringify(query), [open, setOpen] = useState({ key, n: 0 }), n = Math.max(q ? 50 : 20, open.key === key ? open.n : 0), held = useHeld();
+  const { data: d, error, refetch, isPlaceholderData: loading } = useApi<{ items: Match[]; total: number; kept: number; counts: Record<string, number>; today: string; runs: RunInfo }>(`/discover?${new URLSearchParams({ ...query, limit: String(n), ...(held.length && { keep: held.join(",") }) })}`);
+  const running = !!d?.runs.running;
   useEffect(() => { if (!running) return; const t = setInterval(() => refetch(), 4000); return () => clearInterval(t); }, [running, refetch]);
-  const items = [...(d?.items ?? []), ...more].filter((m, i, l) => l.findIndex((x) => x.id === m.id) === i), clear = () => { setQuick({ audience: "", area: "" }); setCat(""); setText(""); };
+  const items = d?.items ?? [], left = d ? d.total - d.kept : 0, clear = () => { setQuick({ audience: "", area: "" }); setCat(""); setText(""); };
   return <><div className="toolbar">
     <div className="search"><Search size={16} aria-hidden="true" /><input type="search" placeholder="Search all listings" aria-label="Search listings" value={text} onChange={(e) => setText(e.target.value)} />{text && <IconButton label="Clear search" onClick={() => setText("")}><X size={14} /></IconButton>}</div>
-    <div className="segmented text" role="group" aria-label="Which listings"><button type="button" aria-pressed={view === "picks" && !q} onClick={() => { setView("picks"); setText(""); setN(20); }}>Best picks</button><button type="button" aria-pressed={view === "all" || !!q} onClick={() => { setView("all"); setN(20); }}>Everything</button></div>
+    <div className="segmented text" role="group" aria-label="Which listings"><button type="button" aria-pressed={view === "picks" && !q} onClick={() => { setView("picks"); setText(""); }}>Best picks</button><button type="button" aria-pressed={view === "all" || !!q} onClick={() => { setView("all"); }}>Everything</button></div>
     <span className="spacer" />
-    <select className="select-quiet" aria-label="Type" value={cat} onChange={(e) => { setCat(e.target.value); setN(20); }}><option value="">All types</option>{Object.entries(CATEGORIES).filter(([k]) => d?.counts[k] || k === cat).map(([k, l]) => <option key={k} value={k}>{l} ({d?.counts[k] ?? 0})</option>)}</select>
+    <select className="select-quiet" aria-label="Type" value={cat} onChange={(e) => { setCat(e.target.value); }}><option value="">All types</option>{Object.entries(CATEGORIES).filter(([k]) => d?.counts[k] || k === cat).map(([k, l]) => <option key={k} value={k}>{l} ({d?.counts[k] ?? 0})</option>)}</select>
     <select className="select-quiet" aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}><option value="match">Best first</option><option value="new">Newest</option><option value="deadline">Deadline</option></select>
     <select className="select-quiet" aria-label="Show" value={state} onChange={(e) => setState(e.target.value)}><option value="new">To review</option><option value="snoozed">Snoozed</option><option value="dismissed">Removed</option></select></div>
-    <QuickFilters value={quick} onChange={(v) => { setQuick(v); setN(20); }} />
-    <div className="filter-line"><span className="muted" aria-live="polite">{!d ? "" : state !== "new" ? plural(d.total, "listing") : narrowed ? plural(d.total, "match", "matches") : view === "picks" ? `${plural(d.total, "pick")} worth a look` : `${plural(d.total, "listing")}, best first`}</span>{narrowed && <button type="button" className="link" onClick={clear}>Clear</button>}
+    <QuickFilters value={quick} onChange={setQuick} />
+    <div className="filter-line"><span className="muted" aria-live="polite">{!d ? "" : state !== "new" ? plural(d.total, "listing") : narrowed ? plural(left, "match", "matches") : view === "picks" ? `${plural(left, "pick")} worth a look` : `${plural(left, "listing")}, best first`}</span>{narrowed && <button type="button" className="link" onClick={clear}>Clear</button>}
       <span className="check-line"><span className="small run-note">{running ? "Checking sources…" : `Checked ${ago(d?.runs.last?.at)}`}</span><Button kind="quiet" className="run-now" aria-label="Check for new listings" icon={<RefreshCw size={15} className={running ? "spin" : ""} />} disabled={running} onClick={() => act(api("/run/discovery", "POST", {}), "Checking sources. This can take a minute")}><span>Check now</span></Button></span></div>
     {error && <Problem error={error} retry={refetch} stale={!!d} />}
     {!d ? !error && <Loading rows={10} /> : items.length === 0 && narrowed ? <Empty title="Nothing matches"><Button onClick={clear}>Clear search and filters</Button>{view === "picks" && !q && <Button kind="quiet" onClick={() => setView("all")}>Look through everything</Button>}</Empty> : items.length === 0 ? <Empty title={state !== "new" ? "Nothing here" : running ? "Looking for listings" : "You're all caught up"}>{state === "new" && <>{d.runs.next ? `The next check is ${when(d.runs.next)}.` : "Daily checks are off. Turn them on in Settings."}{view === "picks" && <p><Button onClick={() => setView("all")}>Look through everything</Button></p>}</>}</Empty>
-      : <ul className="matches full">{items.map((m) => state === "new" ? <MatchRow key={m.id} m={m} today={d.today} onOrg={(o) => { setText(o); setN(50); scrollTo(0, 0); }} /> : <li key={m.id} className="match plain-row"><OrgMark name={m.organization} /><div className="match-body"><a className="match-title" href={m.url} target="_blank" rel="noreferrer">{m.title}</a><small>{m.organization}</small></div><Button onClick={() => act(api(`/discover/${m.id}`, "POST", { action: "restore" }), "Back in Discover")}>Bring back</Button></li>)}</ul>}
-    {d && items.length < d.total && <div className="more center"><button type="button" onClick={async () => { const r = await act(api<any>(`/discover?${new URLSearchParams({ ...query, limit: "20", offset: String(items.length) })}`), null).catch(() => null); if (r) setTimeout(() => setMore((o) => [...o, ...r.items]), 50); }}>Show {Math.min(20, d.total - items.length)} more of {d.total - items.length}</button></div>}</>;
+      : <ul className="matches full">{items.map((m) => state === "new" ? <MatchRow key={m.id} m={m} today={d.today} onOrg={(o) => { setText(o); scrollTo(0, 0); }} /> : <li key={m.id} className="match plain-row"><OrgMark name={m.organization} /><div className="match-body"><a className="match-title" href={m.url} target="_blank" rel="noreferrer">{m.title}</a><small>{m.organization}</small></div><Button onClick={() => act(api(`/discover/${m.id}`, "POST", { action: "restore" }), "Back in Discover")}>Bring back</Button></li>)}</ul>}
+    {d && items.length < d.total && <div className="more center"><button type="button" disabled={loading} onClick={() => setOpen({ key, n: items.length + 20 })}>Show {Math.min(20, d.total - items.length)} more of {d.total - items.length}</button></div>}</>;
 }
 
 /** One application at a time. The line-up is set when you open the page, so nothing moves while you work through it. */

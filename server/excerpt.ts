@@ -1,5 +1,7 @@
 // The public listings file carries short excerpts, never whole postings: what the role is, plus the lines
 // that say who can apply, what it pays, and when it closes. The full text stays on the employer's page.
+import { saysDegree } from "./text.ts";
+
 const KEEP = /\b(freshm[ae]n|first[- ]years?|sophomores?|juniors?|seniors?|rising|underclass\w*|undergrad\w*|bachelor\w*|b\.?s\.?|master\w*|ph\.?\s?d\.?|doctora\w*|mba|graduat(?:e|es|ing|ion)|new grads?|class(?: of| years?| standings?)|all years|any year|(?:first|second|third|fourth|1st|2nd|3rd|4th)[- ]year|enrolled|eligib\w*|citizen\w*|permanent resident|sponsor\w*|visa|work authori[sz]ation|high[- ]?school\w*|visiting students|stipends?|salary|compensation|hourly|unpaid|volunteer|per (?:hour|week|month|year|annum)|housing|lodging|accommodations?|airfare|flights?|relocat\w*|deadline|rolling|applications? (?:are |is )?(?:now |currently )?(?:open|closed?|due)|no longer accepting|start-?ups?|venture[- ]backed|seed[- ]stage|early[- ]stage|series [abc]|founding|y combinator|yc|remote)\b|\b(?:cover|reimburse|pay for|paid|provide)\w*[^.]{0,40}\btravel|\btravel\b[^.]{0,30}\b(?:covered|paid|reimbursed|provided|included|stipend|support|allowance)|[$]\s?\d[\d,.]*k?(?![\d,.]*\+?\s?(?:[bm]\b|bn\b|million|billion))|\b(?:students?|residing|based|studying) in (?:the )?[A-Z]/i;
 /** These decide whether you can apply at all, so they're kept before anything else runs out of room. */
 const VITAL = /\b(citizen\w*|permanent resident|sponsor\w*|graduat(?:e|es|ing|ion) (?:in|date|between|by|from|after|before)|(?:rising|current) (?:freshm\w+|sophomores?|juniors?|seniors?)|freshm[ae]n|first[- ]years?|sophomores?|high[- ]?school\w*|deadline)\b|[$]\s?\d[\d,.]*k?(?![\d,.]*\+?\s?(?:[bm]\b|bn\b|million|billion))/i;
@@ -17,9 +19,10 @@ export function excerpt(text: string, max = 1500): string {
   const cut = body.slice(0, 340), end = Math.max(cut.lastIndexOf(". ") + 1, cut.lastIndexOf("\n")), about = cut.slice(0, end > 140 ? end : cut.lastIndexOf(" ")).trim();
   const lines = [...new Set(text.split(/(?<=[a-z0-9)][.!?;])\s+|\n+/).map((s) => s.replace(/\s+/g, " ").trim()))], keep = new Map<number, string>();
   let size = about.length;
-  for (const want of [VITAL, KEEP]) for (const [i, s] of lines.entries()) {
+  const decides = { test: (s: string) => VITAL.test(s) || saysDegree(s) || /\b(?:second|third|2nd|3rd)[- ](?:year )?(?:to|through|–|-) ?(?:third|fourth|3rd|4th)[- ]year/i.test(s) };
+  for (const want of [{ test: (s: string) => saysDegree(s) }, decides, KEEP]) for (const [i, s] of lines.entries()) {
     if (keep.has(i) || s.length < 6 || !want.test(s) || about.includes(s) || (LEGAL.test(s) && !(/\bcitizen/i.test(s) && !/regardless of|without regard|equal opportunity/i.test(s)))) continue;
-    const hit = s.search(want), short = s.length <= 260 ? s : s.slice(Math.max(0, hit - 110), hit + 150).trim();
+    const hit = Math.max(0, s.search(want === KEEP ? KEEP : VITAL)), short = s.length <= 260 ? s : s.slice(Math.max(0, hit - 110), hit + 150).trim();
     if (size + short.length > max) continue;
     keep.set(i, short); size += short.length;
   }

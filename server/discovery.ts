@@ -1,4 +1,4 @@
-import { CATEGORIES, type Category, type Match, type Profile } from "../shared/model.ts";
+import { CATEGORIES, STATUSES, type Category, type Match, type Profile, type Status } from "../shared/model.ts";
 import { addDays, daysBetween, isDate } from "../shared/dates.ts";
 import { iso, today, type Ctx } from "./context.ts";
 import { all, insert, newId, one, patch, run, type Row } from "./db.ts";
@@ -91,8 +91,10 @@ export function fit(d: FitInput, p: Profile, day: string, t?: Taste) {
 const fitRow = (r: Row, p: Profile, day: string, t?: Taste) => fit({ ...r, postedAt: r.posted_at, traits: typeof r.traits === "string" ? JSON.parse(r.traits) : r.traits } as any, p, day, t);
 /** Eligibility and signals for one listing, worked out from what it says. */
 function judge(d: { title: string; organization: string; description: string; location: string; compensation: string; category: string; season: string; type?: string; degrees: string[] }, p: Profile, day: string) {
-  const g = signalsOf({ ...d, text: d.description }, day);
-  return { e: checkEligibility(`${d.title}. ${d.description}`, d.degrees, p, d.organization), g, weak: outOfReach({ ...d, audience: g.audience }, p) };
+  const g = signalsOf({ ...d, text: d.description }, day), e = checkEligibility(`${d.title}. ${d.description}`, d.degrees, p, d.organization, day);
+  // Silence from a posting nobody could open isn't the same as a posting that doesn't say.
+  if (!d.description.trim()) e.checks = e.checks.map((x) => (x === "Class-year requirements aren't stated" ? "The posting couldn't be read, so open it to see who can apply" : x));
+  return { e, g, weak: outOfReach({ ...d, audience: g.audience }, p) || (p.year && e.checks.includes("Prefers graduate students") ? "Prefers graduate students" : "") };
 }
 
 // ---------- one run ----------
@@ -198,11 +200,11 @@ function deadlineMoved(ctx: Ctx, d: Row, date: string, label: string) {
 }
 
 /** Ties listings to things already saved, so you never see your own list suggested back to you. */
-function relink(ctx: Ctx) {
-  const { db } = ctx, mine = all(db, "SELECT id, title, organization, season FROM opportunities");
+function relink(ctx: Ctx, only?: string[]) {
+  const { db } = ctx, mine = all(db, "SELECT id, title, organization, season, org_key, role_key FROM opportunities");
   if (!mine.length) return;
-  for (const d of all(db, "SELECT id, title, organization, season, url, similar_id FROM discoveries WHERE state='new' AND opportunity_id IS NULL")) {
-    const m = findMatch(db, "opportunities", d as never), near = m.kind === "none" ? mine.find((o) => (!o.season || !d.season || o.season === d.season) && sameProgram(o as never, d as never)) : m.row;
+  for (const d of only ? only.flatMap((id) => all(db, "SELECT id, title, organization, season, url, similar_id, role_key FROM discoveries WHERE id=? AND state='new' AND opportunity_id IS NULL", id)) : all(db, "SELECT id, title, organization, season, url, similar_id, role_key FROM discoveries WHERE state='new' AND opportunity_id IS NULL")) {
+    const m = findMatch(db, "opportunities", d as never), near = m.kind === "none" ? mine.find((o) => (!o.season || !d.season || o.season === d.season) && ((o.org_key && o.role_key === d.role_key) || sameProgram(o as never, d as never))) : m.row;
     if (m.kind === "same") patch(db, "discoveries", d.id, { state: "saved", opportunity_id: m.row!.id });
     else if (near && d.similar_id !== `opp:${near.id}`) patch(db, "discoveries", d.id, { similar_id: `opp:${near.id}` });
   }
@@ -292,6 +294,13 @@ export async function checkWatched(ctx: Ctx) {
 
 // ---------- presenting ----------
 
+/** "New" stays up while you're looking, so saving one listing doesn't take the label off all the others. */
+const NEW_FOR = 30 * 60_000;
+/** Where something on your list stands, for the green and yellow boxes in Discover. */
+function markOf(ctx: Ctx, oppId: string): Match["mark"] {
+  const o = one(ctx.db, "SELECT status FROM opportunities WHERE id=? AND archived_at IS NULL", oppId);
+  return !o ? undefined : isSubmitted(o.status) ? "applied" : STATUSES[o.status as Status].group === "preparing" ? "started" : "saved";
+}
 export function toMatch(ctx: Ctx, r: Row, p: Profile, day: string): Match {
   const notes: string[] = JSON.parse(r.eligibility_notes), checks: string[] = [...JSON.parse(r.eligibility_checks)];
   const deadline = r.deadline ? { date: r.deadline as string, confirmed: !!r.deadline_confirmed } : null;
@@ -302,13 +311,13 @@ export function toMatch(ctx: Ctx, r: Row, p: Profile, day: string): Match {
   let similarTo = null;
   if (r.similar_id) {
     const [kind, id] = r.similar_id.split(/:(.*)/), row = one(ctx.db, `SELECT id,title FROM ${kind === "opp" ? "opportunities" : "discoveries"} WHERE id=?`, id);
-    if (row) similarTo = { id: kind === "opp" ? row.id : "", title: row.title };
+    if (row) similarTo = { id: kind === "opp" ? row.id : "", title: row.title, mark: kind === "opp" ? markOf(ctx, row.id) : undefined };
   }
   return {
     id: r.id, from: "discovery", opportunityId: r.opportunity_id, title: r.title, organization: r.organization, category: r.category, season: r.season, url: r.url, location: r.location, compensation: r.compensation,
     state: r.eligibility === "eligible" && (deadline?.confirmed || r.availability === "rolling" || (!deadline && r.availability === "open" && /greenhouse|lever|ashby/.test(src?.kind ?? ""))) ? "confirmed" : "check_first",
     eligibility: r.eligibility, deadline, availability: r.availability, reason, step, checks, source: src?.label ?? "A source you removed", evidenceUrl: r.url, checkedAt: r.checked_at, postedAt: r.posted_at,
-    audience: r.audience, traits: JSON.parse(r.traits), isNew: !r.seen_at, similarTo, weak: r.weak, more: r.rn === PER_ORG && r.org_n > PER_ORG ? r.org_n - PER_ORG : 0,
+    audience: r.audience, traits: JSON.parse(r.traits), isNew: !r.seen_at || ctx.now().getTime() - Date.parse(r.seen_at) < NEW_FOR, similarTo, mark: r.state === "saved" && r.opportunity_id ? markOf(ctx, r.opportunity_id) : undefined, weak: r.weak, more: r.rn === PER_ORG && r.org_n > PER_ORG ? r.org_n - PER_ORG : 0,
   };
 }
 function explain(d: { category: Category; title: string; description: string; postedAt: string | null; availability: string; deadline: { date: string; confirmed: boolean } | null; notes: string[]; checks: string[]; hits: string[]; season: string } & Signals, p: Profile, day: string) {
@@ -327,24 +336,26 @@ function explain(d: { category: Category; title: string; description: string; po
   else if (d.postedAt && parts.length < 3) { const n = daysBetween(d.postedAt, day); if (n <= 14) parts.push(n <= 0 ? "Posted today" : `Posted ${n} ${n === 1 ? "day" : "days"} ago`); }
   const reason = `${(parts.length ? parts : [`Listed under ${CATEGORIES[d.category]}`]).join(". ")}.`;
   const left = d.deadline ? daysBetween(day, d.deadline.date) : null;
-  const step = needsLetter ? "Ask for a reference this week." : left !== null && left <= 14 ? "Apply this week." : d.checks.some((c) => /class|graduation|citizen|sponsor|Mentions/i.test(c)) ? "Check the eligibility section first." : d.checks.some((c) => /dates|Deadline isn't/i.test(c)) ? "Confirm the dates on the site." : "Read the posting and shortlist it.";
+  const step = needsLetter ? "Ask for a reference this week." : left !== null && left <= 14 ? "Apply this week." : d.checks.some((c) => /class|graduation|graduate|citizen|sponsor|Mentions|who can apply/i.test(c)) ? "Check the eligibility section first." : d.checks.some((c) => /dates|Deadline isn't/i.test(c)) ? "Confirm the dates on the site." : "Read the posting and shortlist it.";
   return { reason: reason.replace(/\.\.$/, "."), step };
 }
 
 const PER_ORG = 3, PICK_SCORE = 41;
 /** `view: "picks"` keeps only realistic, strong listings that aren't on your list yet, a few per company. Everything else is one tap away. */
-export function discoverList(ctx: Ctx, q: { view?: string; category?: string; state?: string; sort?: string; offset?: number; limit?: number; q?: string; audience?: string; area?: string }) {
+export function discoverList(ctx: Ctx, q: { view?: string; category?: string; state?: string; sort?: string; offset?: number; limit?: number; q?: string; audience?: string; area?: string; /** Listings you just saved or applied to, which keep their place until you leave. */ keep?: string }) {
   const { db } = ctx, p = getSettings(db).profile, day = today(ctx);
-  const where = ["state = ?", "score > -100"], args: unknown[] = [q.state === "dismissed" ? "dismissed" : q.state === "snoozed" ? "snoozed" : "new"];
-  if (args[0] === "dismissed") where.pop();
+  const state = q.state === "dismissed" ? "dismissed" : q.state === "snoozed" ? "snoozed" : "new", held = state === "new" ? [...new Set((q.keep ?? "").split(",").filter((x) => /^[\w-]{1,64}$/.test(x)))].slice(0, 300) : [];
+  const picks = q.view === "picks" && state === "new", keep = `weak='' AND score>=${PICK_SCORE} AND eligibility<>'ineligible' AND COALESCE(similar_id,'') NOT LIKE 'opp:%'`;
+  const waiting = [`state='${state}'`, ...(state === "dismissed" ? [] : ["score>-100"]), ...(picks ? [keep] : [])].join(" AND ");
+  const where = [held.length ? `((${waiting}) OR (state='saved' AND id IN (${held.map(() => "?").join(",")}) AND EXISTS (SELECT 1 FROM opportunities o WHERE o.id=opportunity_id AND o.archived_at IS NULL)))` : waiting], args: unknown[] = [...held];
   const startup = traitSql(["startup"]);
   if (q.category) { where.push(q.category === "startup" ? `(category=? OR ${startup})` : "category=?"); args.push(q.category); }
   where.push(...signalSql(q));
   if (q.q) { where.push("lower(title||' '||organization) LIKE ?"); args.push(`%${q.q.toLowerCase()}%`); }
-  const picks = q.view === "picks" && args[0] === "new", keep = `weak='' AND score>=${PICK_SCORE} AND eligibility<>'ineligible' AND COALESCE(similar_id,'') NOT LIKE 'opp:%'`;
-  if (picks) where.push(keep);
-  const w = where.join(" AND "), limit = Math.min(q.limit || 20, 50), who = "COALESCE(NULLIF(org_key,''), id)";
-  const from = `(SELECT *, ROW_NUMBER() OVER (PARTITION BY ${who} ORDER BY score DESC, rowid) rn, COUNT(*) OVER (PARTITION BY ${who}) org_n FROM discoveries WHERE ${w})${picks ? ` WHERE rn<=${PER_ORG}` : ""}`;
+  const w = where.join(" AND "), limit = Math.min(q.limit || 20, 1000), who = "COALESCE(NULLIF(org_key,''), id)";
+  // Best picks shows a job once, even when the employer posted it for several cities.
+  const set = picks ? `(SELECT * FROM (SELECT *, rowid pos, ROW_NUMBER() OVER (PARTITION BY ${who}, role_key ORDER BY state='saved' DESC, score DESC, rowid) twin FROM discoveries WHERE ${w}) WHERE twin=1)` : `(SELECT *, rowid pos FROM discoveries WHERE ${w})`;
+  const from = `(SELECT *, ROW_NUMBER() OVER (PARTITION BY ${who} ORDER BY score DESC, pos) rn, COUNT(*) OVER (PARTITION BY ${who}) org_n FROM ${set})${picks ? ` WHERE rn<=${PER_ORG}` : ""}`;
   const rows = all(db, `SELECT * FROM ${from} ORDER BY ${q.sort === "new" ? "first_seen_at DESC, score DESC" : q.sort === "deadline" ? "deadline IS NULL, deadline, score DESC" : "score - 7 * MIN(rn - 1, 8) DESC, first_seen_at DESC, id"} LIMIT ? OFFSET ?`, ...args, limit, q.offset || 0);
   const out = rows.map((r) => toMatch(ctx, r, p, day));
   if (rows.length) run(db, `UPDATE discoveries SET seen_at=? WHERE seen_at IS NULL AND id IN (${rows.map(() => "?").join(",")})`, iso(ctx), ...rows.map((r) => r.id));
@@ -352,7 +363,8 @@ export function discoverList(ctx: Ctx, q: { view?: string; category?: string; st
   const counts = Object.fromEntries(all(db, `SELECT category, COUNT(*) n FROM discoveries WHERE ${shown} GROUP BY category`).map((r) => [r.category, r.n]));
   const startups = one(db, `SELECT COUNT(*) n FROM discoveries WHERE ${shown} AND (category='startup' OR ${startup})`)!.n;
   if (startups) counts.startup = startups;
-  return { items: out, total: one(db, `SELECT COUNT(*) n FROM ${from}`, ...args)!.n as number, counts };
+  const n = one(db, `SELECT COUNT(*) n, COALESCE(SUM(state='saved'),0) kept FROM ${from}`, ...args)!;
+  return { items: out, total: n.n as number, kept: state === "new" ? n.kept as number : 0, counts };
 }
 
 /** Strong options from both Discover and your library. Known mismatches never appear, and unknowns say what to check. */
@@ -435,7 +447,8 @@ export function actOnDiscovery(ctx: Ctx, id: string, action: string, until?: str
   const same = lib && (d.opportunity_id || findMatch(db, "opportunities", { title: d.title, organization: d.organization, season: d.season, url: d.url }).kind === "same") ? lib : null;
   const label = { save: "Saved", shortlist: "Shortlisted", start: "Started application", applied: "Marked as applied" }[action as "save"]!, sent = action === "applied" ? { appliedOn: today(ctx) } : {};
   let oppId = same?.id as string | undefined;
-  const res = withUndo(ctx, label, { discoveries: [id], opps: same ? [same.id] : [] }, () => {
+  const twins = all(db, "SELECT id FROM discoveries WHERE org_key=? AND org_key<>'' AND role_key=? AND id<>? AND state='new'", d.org_key, d.role_key, id).map((r) => r.id as string);
+  const res = withUndo(ctx, label, { discoveries: [id, ...twins], opps: same ? [same.id] : [] }, () => {
     const created: string[] = [];
     if (!oppId) {
       oppId = createOpp(ctx, { title: d.title, organization: d.organization, category: d.category, type: d.type, season: d.season, url: d.url, location: d.location, compensation: d.compensation, availability: d.availability, eligibilityState: d.eligibility, eligibility: [...JSON.parse(d.eligibility_notes), ...JSON.parse(d.eligibility_checks)].join(". "), status, ...sent }, "discovery", false);
@@ -444,7 +457,7 @@ export function actOnDiscovery(ctx: Ctx, id: string, action: string, until?: str
       if (d.deadline) saveEvent(ctx, oppId, { type: "deadline", date: d.deadline, confirmed: !!d.deadline_confirmed, source: "discovery" });
     } else if (!isSubmitted(same!.status) && same!.status !== status && action !== "save") setStatus(ctx, oppId, status, sent);
     patch(db, "discoveries", id, { state: "saved", opportunity_id: oppId, feedback: "liked" });
-    refreshSignals(ctx, oppId);
+    refreshSignals(ctx, oppId); relink(ctx, twins);
     return { created };
   });
   return { ...res, opportunityId: oppId };

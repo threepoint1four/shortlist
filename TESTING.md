@@ -1,6 +1,6 @@
 # What was tested
 
-Last run December 21, 2026, on macOS with Node 22.18 and Chrome. All 91 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 27 checks of the browser version.
+Last run December 21, 2026, on macOS with Node 22.18 and Chrome. All 158 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 33 checks of the browser version.
 
 The browser checks used a separate demo database with 532 made-up opportunities: long titles, several seasons, undated research leads, and 58 items in one status.
 
@@ -19,6 +19,8 @@ The browser checks used a separate demo database with 532 made-up opportunities:
 | Applied and Delete work in one click from the list, the board, Home, and Discover, with Undo, a changed date, Deleted, and Restore | Pass | Rules and browser. The board and Home buttons share the list's code and were checked by eye |
 | Deleted items stay gone after another import or listing check; only deleted items can be removed forever | Pass | Rules |
 | Best picks leaves out roles for other levels, fields, seasons, and countries, and holds each company to three | Pass | Rules, and by reading the results on real listings |
+| Roles whose text asks for a master's or PhD, another class year, or an earlier graduation date aren't suggested to a first-year, whatever the job site's tags say | Pass | Rules built from real postings, a comparison of old and new results on 5,255 listings, and browser |
+| Show more stays open, and rows keep their place while you save, start, apply, or undo. Applied is green and Saved is yellow in light and dark | Pass | Rules and browser |
 | Weak items on your own list are set aside with a reason; starring, planning, or starting one keeps it | Pass | Rules and browser |
 | Going through applications one at a time, by keyboard, with Undo; being asked about an application when you come back | Pass | Browser. Coming back was simulated with a focus event |
 | One-tap filters for class year, startups, Bay Area, and travel or housing help, alone and combined | Pass | Rules and browser |

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
-import { ArrowLeft, Check, ChevronRight, Columns3, List as ListIcon, ListFilter, Search, Tag, Trash2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Circle, Columns3, List as ListIcon, ListFilter, Search, Tag, Trash2, X } from "lucide-react";
 import { ACTIVE_GROUPS, AREAS, AUDIENCES, AUDIENCE_FILTERS, CATEGORIES, GROUPS, STATUSES, type Group, type GroupPage, type OppItem } from "../../shared/model.ts";
 import { A, act, api, openItem, plural, toast, typing, useApi, useDebounced, useMedia, useStored } from "./lib.tsx";
 import { Button, DateLabel, Empty, IconButton, Loading, OrgMark, Popover, Problem, QuickFilters, StageMark } from "./ui.tsx";
@@ -65,7 +65,7 @@ export function Tracker({ view, archived }: { view: "all" | "applications"; arch
     {view === "all" && !archived && total > 0 && <A to="/deleted" className="phone-only to-deleted">See what you deleted</A>}
     {picked.size > 0 && <div className="bulk" role="toolbar" aria-label="Selected items"><b>{picked.size} selected</b>
       {picked.size < total && <button type="button" className="link" onClick={async () => { try { const ids = await api<string[]>(`/opportunities/ids?${params(base)}`); setPicked(new Map(ids.map((id) => [id, picked.get(id) ?? ({ id, title: "", type: "role", status: "saved" } as OppItem)]))); } catch (e) { toast({ text: (e as Error).message, error: true }); } }}>Select all {total}</button>}
-      <span className="spacer" />{!archived && <Button kind="quiet" icon={<Check size={15} />} onClick={() => { void markApplied(items); setPicked(new Map()); }}>Applied</Button>}
+      <span className="spacer" />{!archived && <Button kind="quiet" icon={<Circle size={15} />} onClick={() => { void markApplied(items); setPicked(new Map()); }}>I applied</Button>}
       {!archived && <Button kind="quiet" onClick={() => requestMove(items, undefined, () => setPicked(new Map()))}>Move</Button>}
       <Popover label="Add a tag" button={(p) => <Button {...p} kind="quiet" icon={<Tag size={15} />}>Tag</Button>}>{(close) => <form className="pop-form" onSubmit={(e) => { e.preventDefault(); const tag = new FormData(e.currentTarget).get("tag"); if (tag) void act(api("/bulk", "POST", { ids: items.map((i) => i.id), action: "tag", tag }), `Tagged ${plural(items.length, "item")}`); close(); setPicked(new Map()); }}><input name="tag" className="input" placeholder="Tag name" list="tags" aria-label="Tag name" /><datalist id="tags">{facets?.tags.map((t) => <option key={t} value={t} />)}</datalist><Button kind="primary" type="submit">Add tag</Button></form>}</Popover>
       {archived && <Button kind="quiet" onClick={() => { void restore(items.map((i) => i.id)); setPicked(new Map()); }}>Restore</Button>}
@@ -135,7 +135,7 @@ function Board({ groups, view, today, picked, toggle, openAll }: Omit<ViewProps,
       <header><StageMark group={k} /><h2>{g.label}</h2><span className="count">{g.total}</span></header>
       <ul>{g.items.map((i) => <li key={i.id} className={`card${picked.has(i.id) ? " picked" : ""}${drag?.id === i.id ? " dragging" : ""}`} draggable onDragStart={(e) => { e.dataTransfer.setData("text/plain", i.title); e.dataTransfer.effectAllowed = "move"; setDrag(i); }} onDragEnd={() => { setDrag(null); setOver(null); }}>
         <button type="button" className="card-main" onClick={() => openItem(i.id)}><b>{i.title}{i.priority === "starred" && <span className="starred" aria-label="Starred"> ★</span>}</b><small>{i.organization || CATEGORIES[i.category]}</small><span className="card-next">{gist(i)}</span><DateLabel d={i.nextDate} today={today} /></button>
-        <div className="card-tools"><input type="checkbox" checked={picked.has(i.id)} onChange={() => toggle(i)} aria-label={`Select ${i.title}`} /><span className="spacer" />{UNSENT.includes(i.group) && <Button kind="quiet" icon={<Check size={15} />} onClick={() => markApplied([i])} aria-label={`Mark ${i.title} as applied`}>{i.type === "outreach" ? "Sent" : "Applied"}</Button>}<Button kind="quiet" onClick={() => requestMove([i])} aria-label={`Move ${i.title}`}>Move</Button><IconButton label={`Delete ${i.title}`} title="Delete" onClick={() => remove([i])}><Trash2 size={15} /></IconButton></div></li>)}</ul>
+        <div className="card-tools"><input type="checkbox" checked={picked.has(i.id)} onChange={() => toggle(i)} aria-label={`Select ${i.title}`} /><span className="spacer" />{UNSENT.includes(i.group) && <Button kind="quiet" icon={<Circle size={15} />} onClick={() => markApplied([i])} aria-label={`Mark ${i.title} as applied`}>{i.type === "outreach" ? "I sent it" : "I applied"}</Button>}<Button kind="quiet" onClick={() => requestMove([i])} aria-label={`Move ${i.title}`}>Move</Button><IconButton label={`Delete ${i.title}`} title="Delete" onClick={() => remove([i])}><Trash2 size={15} /></IconButton></div></li>)}</ul>
       {g.total === 0 && <p className="section-empty">{EMPTY[k]}</p>}
       {g.total > g.items.length && <button type="button" className="lane-all" onClick={() => openAll(k)}>View all {g.total}</button>}
     </section>; })}</div>

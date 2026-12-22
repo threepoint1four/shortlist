@@ -171,11 +171,13 @@ export interface Settings {
   gmailScanDays: number; aiEnabled: boolean; profile: Profile;
 }
 
+export type Mark = "applied" | "started" | "saved";
 export interface Match {
   id: string; from: "discovery" | "library"; opportunityId: string | null; title: string; organization: string; category: Category;
   season: string; url: string; location: string; compensation: string; state: "confirmed" | "check_first";
   eligibility: Eligibility; deadline: { date: string; confirmed: boolean } | null; availability: Availability;
   reason: string; step: string; checks: string[]; source: string; evidenceUrl: string; checkedAt: string; postedAt: string | null;
-  audience: Audience; traits: Trait[]; isNew?: boolean; weak?: string; /** Others from the same company, held back so one name can't fill the page. */ more?: number; similarTo?: { id: string; title: string } | null;
+  audience: Audience; traits: Trait[]; isNew?: boolean; weak?: string; /** Others from the same company, held back so one name can't fill the page. */ more?: number; similarTo?: { id: string; title: string; mark?: Mark } | null;
+  /** Set once it's on your list. */ mark?: Mark;
   /** A few lines about the role, sent only when you go through them one at a time. */ about?: string;
 }

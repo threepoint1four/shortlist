@@ -72,7 +72,7 @@ test("recommendations leave out mismatches and label unknowns", async () => {
   const w = worthApplying(ctx);
   expect(w.map((m) => [m.organization, m.state])).toEqual([["Acme", "confirmed"], ["Vague", "check_first"]]);
   expect(w[0]!.reason).toMatch(/first- and second-years.*machine learning/i);
-  expect(w[1]!.checks.join()).toMatch(/Class-year/);
+  expect(w[1]!.checks.join()).toMatch(/couldn't be read/);
 });
 
 test("watched pages report real changes once", async () => {

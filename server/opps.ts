@@ -14,12 +14,13 @@ import { isAbroad, outOfReach, payScore, quality, signalsOf } from "./signals.ts
 // ---------- reading ----------
 
 const CAMP = /\b(counsell?ors?|teaching assistant|camps?)\b/i;
+const RULED_OUT = /^(Asks for|Limited to|Not open to|For high school|Full-time role|Doesn't offer visa|Listed for (?!bachelor|underclass))/;
 /** Why a saved item probably isn't worth an application. Starring it, or planning to apply, always overrides this. */
 function weakOf(o: Row, live: Row[], day: string, p: Profile): string {
   if (!["saved", "watching", "interested"].includes(o.status) || o.type === "outreach") return "";
-  if (o.eligibility_state === "ineligible") return "You don't meet the requirements";
   if (o.availability === "closed") return "It has closed";
   if (o.priority === "starred") return "";
+  if (o.eligibility_state === "ineligible") return (o.eligibility as string).split(/\.\s+|\.$/).find((x) => RULED_OUT.test(x)) ?? "You don't meet the requirements";
   const deadlines = live.filter((e) => e.type === "deadline");
   if (deadlines.length && deadlines.every((e) => e.date < day)) return "The deadline has passed";
   if (!o.url && !o.apply_url && !o.summary && !o.notes && !o.eligibility) return "No link or details saved";
@@ -78,7 +79,12 @@ export function refreshSignals(ctx: Ctx, id: string) {
   const from = one(db, "SELECT description, degrees FROM discoveries WHERE opportunity_id=? AND description<>'' LIMIT 1", id);
   const text = [o.eligibility, o.summary, o.requirements, o.funding, from?.description].filter(Boolean).join(". "), g = signalsOf({ ...o, text } as any, today(ctx)), row: Row = { traits: JSON.stringify(g.traits), standing: g.standing };
   if (!isUserSet(ctx, id, "audience")) row.audience = g.audience;
-  if ((from || o.eligibility) && !one(db, "SELECT 1 FROM field_meta WHERE opportunity_id=? AND field='eligibilityState'", id)) row.eligibility_state = checkEligibility(`${o.title}. ${from?.description ?? text}`, from ? JSON.parse(from.degrees) : [], getSettings(db).profile, o.organization).state;
+  if ((from || o.eligibility) && !one(db, "SELECT 1 FROM field_meta WHERE opportunity_id=? AND field='eligibilityState'", id)) {
+    const e = checkEligibility(`${o.title}. ${from?.description ?? text}`, from ? JSON.parse(from.degrees) : [], getSettings(db).profile, o.organization, today(ctx));
+    row.eligibility_state = e.state;
+    // Words this app filled in shouldn't contradict what it now knows. Anything you typed is left alone.
+    if (from && e.state === "ineligible" && one(db, "SELECT 1 FROM field_meta WHERE opportunity_id=? AND field='eligibility' AND source='discovery' AND confirmed=0", id)) row.eligibility = [...e.notes, ...e.checks].join(". ");
+  }
   patch(db, "opportunities", id, row);
 }
 export const refreshAll = (ctx: Ctx) => ctx.db.transaction(() => { for (const o of all(ctx.db, "SELECT id FROM opportunities")) refreshSignals(ctx, o.id); })();
@@ -185,7 +191,7 @@ const snap = (db: DB, id: string) => {
   return opp ? { opp, ...Object.fromEntries(CHILD.map((t) => [t, all(db, `SELECT * FROM ${t} WHERE opportunity_id=?`, id)])) } as Row : null;
 };
 const extraSnap = (db: DB, x: { discoveries?: string[]; suggestions?: string[] }) => ({
-  discoveries: (x.discoveries ?? []).map((id) => one(db, "SELECT id,state,snoozed_until,feedback,opportunity_id FROM discoveries WHERE id=?", id)).filter(Boolean) as Row[],
+  discoveries: (x.discoveries ?? []).map((id) => one(db, "SELECT id,state,snoozed_until,feedback,opportunity_id,similar_id FROM discoveries WHERE id=?", id)).filter(Boolean) as Row[],
   suggestions: (x.suggestions ?? []).map((id) => one(db, "SELECT id,state,opportunity_id FROM suggestions WHERE id=?", id)).filter(Boolean) as Row[],
 });
 

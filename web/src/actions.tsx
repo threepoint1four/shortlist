@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, CalendarCheck, Check, ChevronDown, Clock, Ellipsis, ExternalLink, Pencil, Star, Trash2 } from "lucide-react";
-import { GROUPS, STATUSES, moveChoices, statusesIn, type Group, type OppItem, type OppType, type Status } from "../../shared/model.ts";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowRight, Bookmark, CalendarCheck, Check, ChevronDown, Circle, Clock, Ellipsis, ExternalLink, Pencil, Star, Trash2 } from "lucide-react";
+import { GROUPS, STATUSES, moveChoices, statusesIn, type Group, type Mark, type OppItem, type OppType, type Status } from "../../shared/model.ts";
 import { addDays, formatDate, weekday } from "../../shared/dates.ts";
-import { act, api, closeItem, plural, toast, here } from "./lib.tsx";
+import { act, api, closeItem, openItem, plural, toast, here } from "./lib.tsx";
 import { Button, Dialog, IconButton, MenuItem, Popover, StageMark } from "./ui.tsx";
 
 export type Movable = Pick<OppItem, "id" | "title" | "type" | "status">;
@@ -12,11 +12,29 @@ export const UNSENT: Group[] = ["saved", "shortlisted", "preparing"];
 const short = (t: string) => (t.length > 46 ? `${t.slice(0, 44).trim()}…` : t), named = (l: Target[]) => (l.length === 1 ? short(l[0]!.title) : plural(l.length, "item"));
 let today = "";
 
+// ---------- Discover rows you've acted on ----------
+// They keep their place, marked, until you leave the page. The server is told which ones before anything changes, so a row never blinks out.
+let held: string[] = [];
+const watching = new Set<() => void>(), setHeld = (l: string[]) => { held = l; watching.forEach((f) => f()); };
+let last = "";
+const hold = (id: string) => { if (here() !== "/discover") return; last = id; if (!held.includes(id)) setHeld([...held, id].slice(-200)); };
+export const useHeld = () => { useEffect(() => () => { held = []; }, []); return useSyncExternalStore((f) => { watching.add(f); return () => watching.delete(f); }, () => held); };
+/** Save, start, apply to, or put away a listing from Discover. */
+export const actOn = <T extends object>(id: string, action: string, extra: object = {}): Promise<T> => { if (["shortlist", "start", "applied"].includes(action)) hold(id); return api<T>(`/discover/${id}`, "POST", { action, ...extra }); };
+const MARKS = { applied: ["Applied", Check], started: ["Started", Pencil], saved: ["Saved", Bookmark] } as const;
+/** Green once you've applied, yellow while it's on your list. Opens the item. */
+export function MarkBox({ mark, id, row, title }: { mark: Mark; id: string; row: string; title: string }) {
+  const [label, Icon] = MARKS[mark], el = useRef<HTMLButtonElement>(null);
+  // The button you pressed is gone, so the keyboard picks up from the box that replaced it.
+  useEffect(() => { if (last === row && document.activeElement === document.body) el.current?.focus({ preventScroll: true }); }, [mark, row]);
+  return <button ref={el} type="button" className={`btn mark ${mark}`} aria-label={`${label}: ${title}. Open it`} title="Open it on your list" onClick={() => openItem(id)}><Icon size={15} fill={mark === "saved" ? "currentColor" : "none"} /><span>{label}</span></button>;
+}
+
 /** Applied today, in one click. The date can be changed from the message that follows. */
 export async function markApplied(items: Target[]): Promise<boolean> {
   const one = items[0]!, sent: Status = items.every((i) => i.type === "outreach") ? "contacted" : "applied";
   forget(items);
-  const r = await act<{ undoId?: string; opportunityId?: string }>(one.from === "discovery" ? api(`/discover/${one.id}`, "POST", { action: "applied" }) : api("/bulk", "POST", { ids: items.map((i) => i.id), action: "status", status: sent, appliedOn: today }));
+  const r = await act<{ undoId?: string; opportunityId?: string }>(one.from === "discovery" ? actOn(one.id, "applied") : api("/bulk", "POST", { ids: items.map((i) => i.id), action: "status", status: sent, appliedOn: today }));
   if (r) toast({ text: `Marked ${named(items)} as ${sent}`, undoId: r.undoId, action: { label: "Change date", run: () => requestApplied(items.map((i) => ({ id: r.opportunityId ?? i.id, title: i.title, type: i.type ?? "role", status: sent }))) } });
   return !!r;
 }
@@ -24,7 +42,7 @@ export async function markApplied(items: Target[]): Promise<boolean> {
 export async function remove(items: Target[]): Promise<boolean> {
   const one = items[0]!;
   forget(items);
-  const r = one.from === "discovery" ? await act(api(`/discover/${one.id}`, "POST", { action: "not_relevant" }), "Removed. Similar ones will rank lower") : await act(api("/bulk", "POST", { ids: items.map((i) => i.id), action: "archive" }), `Deleted ${named(items)}`);
+  const r = one.from === "discovery" ? await act(actOn(one.id, "not_relevant"), "Removed. Similar ones will rank lower") : await act(api("/bulk", "POST", { ids: items.map((i) => i.id), action: "archive" }), `Deleted ${named(items)}`);
   if (r && items.some((i) => i.id === new URLSearchParams(location.search).get("open"))) closeItem();
   return !!r;
 }
@@ -107,7 +125,7 @@ export function RowActions({ item, today, weak }: { item: OppItem; today: string
   return <div className="row-actions" onClick={(e) => e.stopPropagation()}>
     {unsent && <ApplyLink t={item} label={item.availability === "upcoming" || item.type === "outreach" ? "Open" : "Apply"} />}
     {unsent && (weak ? <Button kind="quiet" icon={<Star size={15} />} aria-label={`Keep ${item.title}`} title="Star it and keep it on your list" onClick={() => star(item)}><span>Keep</span></Button>
-      : <Button kind="quiet" icon={<Check size={15} />} aria-label={`Mark ${item.title} as applied`} title="Mark as applied today" onClick={() => markApplied([item])}><span>{item.type === "outreach" ? "Sent" : "Applied"}</span></Button>)}
+      : <Button kind="quiet" icon={<Circle size={15} />} aria-label={`Mark ${item.title} as applied`} title={item.type === "outreach" ? "Mark as sent today" : "Mark as applied today"} onClick={() => markApplied([item])}><span>{item.type === "outreach" ? "I sent it" : "I applied"}</span></Button>)}
     {!unsent && item.group !== "closed" && <Outcome item={item} />}
     <IconButton label={`Delete ${item.title}`} title="Delete" onClick={() => remove([item])}><Trash2 size={16} /></IconButton>
     <Popover label={`More for ${item.title}`} button={(p) => <IconButton label={`More for ${item.title}`} {...p} title="More"><Ellipsis size={16} /></IconButton>}>{(close) => <>

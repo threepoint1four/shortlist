@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { servePages } from "./static.ts";
 
-const parts = ["alone", "sync", "tabs", "look"], part = process.env.E2E_PART, shots = process.env.SHOTS, safari = process.env.BROWSER === "webkit";
+const parts = ["alone", "sync", "tabs", "look", "discover"], part = process.env.E2E_PART, shots = process.env.SHOTS, safari = process.env.BROWSER === "webkit";
 if (!part) {
   const began = performance.now(), codes = await Promise.all(parts.map((E2E_PART) => new Promise<number>((ok) => spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, E2E_PART }, stdio: "inherit" }).on("exit", (c) => ok(c ?? 1)))));
   console.log(`${codes.every((c) => !c) ? "All tests of the published version passed" : "Some tests of the published version failed"} in ${((performance.now() - began) / 1000).toFixed(1)} s`);
@@ -65,6 +65,39 @@ const link = async (p: Page) => { await go(p, "settings/sync"); await p.getByLab
 cpSync("dist-pages", dir, { recursive: true });
 const servers = await Promise.all([port, port + 10].map((n) => servePages(dir, n, "/shortlist/", { "listings/latest.json": () => JSON.stringify({ v: 1, builtAt, count: items.length }), "listings/listings.json": () => JSON.stringify(feed()) })));
 const browser = safari ? await webkit.launch() : await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" });
+
+if (part === "discover") {
+  // Enough listings to press "Show more" twice, plus the kinds of posting that used to slip through.
+  items.push(...Array.from({ length: 60 }, (_, i) => job(200 + i, `Backend Intern ${String(i).padStart(2, "0")}`, `Harbor ${i}`)), job(300, "Robotics Software Intern", "Kestrel", { degrees: ["Bachelor's", "Master's"], description: "You will build tools with Python.\nCurrently pursuing a Master's degree or PhD in Computer Science." }), job(301, "Data Platform Intern", "Osprey", { description: "You will build tools with Python. Must be graduating in 2027 or 2028." }), job(302, "Search Intern", "Heron", { description: "" }));
+  const { p } = await visit(browser), titles = () => p.locator(".match-title").allInnerTexts(), more = () => p.getByRole("button", { name: /^Show \d+ more/ }), rows = (n: number) => p.waitForFunction((k) => document.querySelectorAll(".match").length === k, n), top = (t: string) => match(p, t).evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  await p.goto(base); await ready(p); await go(p, "settings/profile"); await p.getByLabel("Class year").selectOption("first-year"); await p.getByRole("button", { name: "Save profile" }).click(); await toast(p, "Profile saved");
+  await step("Roles for graduate students or other years aren't suggested to a first-year", async () => {
+    await go(p, "discover"); await more().click(); await rows(40); await more().click(); await rows(60); while (await more().count()) { const n = await p.locator(".match").count(); await more().click(); await p.waitForFunction((k) => document.querySelectorAll(".match").length > k, n); }
+    const all = await titles(); for (const t of ["Robotics Software Intern", "Data Platform Intern", "Research Scientist Intern, PhD"]) check(!all.includes(t), `${t} is a best pick`); await match(p, "Search Intern").getByText("The posting couldn't be read").waitFor(); return `${all.length} picks`;
+  });
+  await step("Show more stays open and rows stay put while you save and apply", async () => {
+    await p.reload(); await go(p, "discover"); await more().click(); await rows(40); await more().click(); await rows(60); const before = await titles(), [save, applied, started, gone] = [before[25]!, before[47]!, before[50]!, before[52]!];
+    await match(p, save).scrollIntoViewIfNeeded(); let y = await top(save); await match(p, save).getByRole("button", { name: /^Save / }).click(); await match(p, save).getByRole("button", { name: /^Saved: / }).waitFor(); check((await titles()).join() === before.join(), "saving changed the list"); check(Math.abs((await top(save)) - y) < 2, "the page jumped after saving");
+    await match(p, applied).scrollIntoViewIfNeeded(); y = await top(applied); await match(p, applied).getByRole("button", { name: /^Mark .* as applied$/ }).click(); await match(p, applied).getByRole("button", { name: /^Applied: / }).waitFor(); check((await titles()).join() === before.join(), "applying changed the list"); check(Math.abs((await top(applied)) - y) < 2, "the page jumped after applying");
+    await match(p, started).getByRole("button", { name: /^More for/ }).click(); await p.getByRole("menuitem", { name: "I've started it" }).or(p.getByRole("button", { name: "I've started it" })).first().click(); await match(p, started).getByRole("button", { name: /^Started: / }).waitFor();
+    await match(p, gone).getByRole("button", { name: /^Not for me/ }).click(); await match(p, gone).waitFor({ state: "detached" }); const after = await titles(), left = before.filter((t) => t !== gone); check(after.slice(0, left.length).join() === left.join(), "removing one changed more than that row");
+    if (shots) for (const [i, t] of [save, applied].entries()) await match(p, t).evaluate((e) => e.scrollIntoView({ block: "center" })).then(() => p.screenshot({ path: join(shots, `marks-${i}.png`) }));
+  });
+  await step("Applied is green and Saved is yellow, in light and dark", async () => {
+    const tint = (name: RegExp) => p.getByRole("button", { name }).first().evaluate((e) => { const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!; x.fillStyle = getComputedStyle(e).backgroundColor; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); });
+    for (const colorScheme of ["light", "dark"] as const) { await p.emulateMedia({ colorScheme }); const [gr, gg, gb] = await tint(/^Applied: /), [yr, yg, yb] = await tint(/^Saved: /); check(gg! > gr! + 8 && gg! > gb! + 4, `${colorScheme}: applied is ${[gr, gg, gb]}`); check(yr! > yb! + 20 && yg! > yb! + 15, `${colorScheme}: saved is ${[yr, yg, yb]}`); }
+    await p.emulateMedia({ colorScheme: "light" });
+  });
+  await step("A saved row can be marked applied, its box opens it, and Undo clears the mark", async () => {
+    const row = p.locator(".match.marked").first(), t = await row.locator(".match-title").innerText(); await row.getByRole("button", { name: /^Mark .* as applied$/ }).click(); await match(p, t).getByRole("button", { name: /^Applied: / }).waitFor();
+    await p.locator(".toast", { hasText: /^Marked/ }).last().getByRole("button", { name: "Undo" }).click(); await match(p, t).getByRole("button", { name: /^Saved: / }).click(); await p.locator("aside.detail").getByText(t).first().waitFor(); check((await p.locator(".match").count()) >= 59, "opening one closed the list behind it"); await p.keyboard.press("Escape"); await p.locator("aside.detail").waitFor({ state: "detached" });
+  });
+  await step("They're gone from Discover the next time you come, and on your list", async () => {
+    const marked = await p.locator(".match.marked .match-title").allInnerTexts(); check(marked.length === 3, `${marked.length} marked rows`); await p.getByRole("link", { name: "Applications" }).click(); await p.locator(".row").first().waitFor(); await p.getByRole("link", { name: "Discover" }).click(); await p.locator(".match").first().waitFor(); check((await p.locator(".match.marked").count()) === 0, "still marked in Discover");
+    for (const t of marked) { await p.getByLabel("Search listings").fill(t); await p.getByText("Nothing matches").waitFor(); await p.getByLabel("Search listings").fill(""); await p.locator(".match").first().waitFor(); }
+    await go(p, "opportunities"); for (const t of marked) { await p.getByLabel("Search opportunities").fill(t); await row(p, t).waitFor(); }
+  });
+}
 
 if (part === "alone") {
   const { p, c } = await visit(browser);
