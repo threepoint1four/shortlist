@@ -1,0 +1,61 @@
+{
+  "name": "shortlist",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "vite build",
+    "build:pages": "vite build --mode pages",
+    "start": "node server/index.ts",
+    "dev": "APP_ORIGIN=http://localhost:5173 node --watch server/index.ts & vite",
+    "demo": "node scripts/demo.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "node scripts/e2e.ts",
+    "test:pages": "node scripts/e2e-pages.ts",
+    "discover": "node scripts/discover.ts",
+    "collect": "node scripts/collect.ts",
+    "publish:pages": "node scripts/publish.ts",
+    "background": "node scripts/background.ts",
+    "backup": "node scripts/backup.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@hono/node-server": "^2.1.13",
+    "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
+    "@tanstack/react-query": "^5.108.9",
+    "better-sqlite3": "^13.2.0",
+    "cheerio": "^1.2.0",
+    "fflate": "^0.8.4",
+    "hono": "^5.0.4",
+    "ipaddr.js": "^2.5.0",
+    "lucide-react": "^1.94.0",
+    "luxon": "^3.7.2",
+    "nodemailer": "^10.6.10",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "undici": "^7.30.5"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/luxon": "^3.7.6",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "parse5": "^8.1.1",
+    "parse5-htmlparser2-tree-adapter": "^8.0.2",
+    "css-what": "^8.1.0"
+  }
+}

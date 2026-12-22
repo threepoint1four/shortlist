@@ -1,0 +1,92 @@
+# Builds the browser version, collects today's public listings, and publishes both to GitHub Pages.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 10 * * *" # before 7 a.m. Eastern, winter and summer
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm test
+        env: { DB: browser }
+      - run: npm run build:pages
+      - run: npm run test:pages
+
+  safari: # the engine behind Safari, which can't be tested on Linux
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build:pages
+      - run: npx playwright-core install webkit
+      - run: npm run test:pages
+        env: { BROWSER: webkit, SHOTS: shots }
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: safari-screens, path: shots, retention-days: 3 }
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: read
+      actions: write # only for the last step
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - id: pages
+        uses: actions/configure-pages@v6
+      - run: npm run build:pages
+        env: { PAGES_BASE: "${{ steps.pages.outputs.base_path }}/" }
+      - name: Collect today's listings
+        run: node scripts/collect.ts dist-pages/listings "$SITE/listings/listings.json"
+        env: { SITE: "${{ steps.pages.outputs.base_url }}" }
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: dist-pages }
+      - name: Stay scheduled # GitHub pauses daily runs after 60 days without a code change
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: gh workflow enable pages.yml --repo "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}" }
+
+  publish:
+    needs: [test, safari, build]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
