@@ -390,6 +390,7 @@ export function saveEvent(ctx: Ctx, oppId: string, e: { id?: string; type?: stri
   if (id) {
     const cur = one(db, "SELECT * FROM events WHERE id=? AND opportunity_id=?", id, oppId);
     if (!cur) throw new UserError("That date no longer exists.", 404);
+    if (row.time && !e.timezone && cur.timezone) row.timezone = cur.timezone; // it stays where it was set, wherever you are now
     if ((e.date && e.date !== cur.date) || e.time !== undefined) row.source = "user";
     if (e.done === false && cur.source === NOT_NEEDED) Object.assign(row, { source: "user", note: "" }); // it's needed after all
     patch(db, "events", id, row);

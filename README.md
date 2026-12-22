@@ -201,7 +201,7 @@ npm run test:e2e
 npm run test:pages
 ```
 
-The first runs 266 checks of the rules, ranking, nudges, calendar files, imports, email matching, scheduling, security, and sync. Add `DB=browser` in front to run them on the browser version's database. The second drives the app in your installed Chrome against 530 made-up records, and the third does the same for the browser version. None of them touches your data, sends email, or calls outside services. Run `npm run build` before the second and `npm run build:pages` before the third.
+The first runs 267 checks of the rules, ranking, nudges, calendar files, imports, email matching, scheduling, security, and sync. Add `DB=browser` in front to run them on the browser version's database. The second drives the app in your installed Chrome against 530 made-up records, and the third does the same for the browser version. None of them touches your data, sends email, or calls outside services. Run `npm run build` before the second and `npm run build:pages` before the third.
 
 [TESTING.md](TESTING.md) lists what was verified, and which connections haven't been tried with a real account.
 

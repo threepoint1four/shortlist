@@ -1,6 +1,6 @@
 # What was tested
 
-Last run December 22, 2026, on macOS with Node 22.18 and Chrome. All 266 rule tests passed on both databases, the computer's and the browser's, along with all 27 browser checks and all 60 checks of the browser version.
+Last run December 22, 2026, on macOS with Node 22.18 and Chrome. All 267 rule tests passed on both databases, the computer's and the browser's, along with all 27 browser checks and all 60 checks of the browser version.
 
 The browser checks used a separate demo database with 532 made-up opportunities: long titles, several seasons, undated research leads, and 58 items in one status.
 

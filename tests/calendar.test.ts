@@ -49,6 +49,12 @@ describe("the file", () => {
     expect(() => at("Mars/Olympus")).toThrow("That time zone isn't recognized."); expect((await raw()).status).toBe(404);
     expect(await read(at())).toMatchObject([{ zone: "America/New_York", start: "20270116T100000", end: "20270116T110000", alerts: ["-P1D", "-PT1H"] }]);
   });
+  test("moving an interview keeps the time zone it was set in, even after you change yours", async () => {
+    const { add, date, read, api } = await setup(), id = add({ status: "interview" }), e = date(id, "interview", "2027-01-15", { time: "09:00" }), move = (more: object) => api.post(`/api/opportunities/${id}/events`, { id: e, precision: "day", confirmed: true, ...more });
+    await api.patch("/api/settings", { timezone: "America/Los_Angeles" }); await move({ date: "2027-01-16", time: "10:00" }); expect(await read(e)).toMatchObject([{ zone: "America/New_York", start: "20270116T100000" }]);
+    await move({ date: "2027-01-16", time: null }); await move({ date: "2027-01-16", time: "10:00" }); expect(await read(e)).toMatchObject([{ zone: "America/Los_Angeles", start: "20270116T100000" }]); // a new time is in the zone you're in now
+    await move({ time: "10:00", timezone: "America/Chicago" }); expect(await read(e)).toMatchObject([{ zone: "America/Chicago" }]);
+  });
   test("a date nobody confirmed says so", async () => {
     const { add, date, read } = await setup(), id = add(), e = date(id, "deadline", "2027-01-20", { confirmed: false });
     expect(await read(e)).toMatchObject([{ title: "Deadline: Software Intern, Lakemont (not confirmed)", status: "TENTATIVE", about: "This date isn't confirmed. Check the posting.\nhttps://example.org/jobs/1" }]);
