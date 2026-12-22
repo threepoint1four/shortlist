@@ -84,6 +84,23 @@ export function useStored<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)
   const save = useCallback((n: T | ((p: T) => T)) => set((p) => { const next = typeof n === "function" ? (n as (p: T) => T)(p) : n; try { localStorage.setItem(`shortlist:${key}`, JSON.stringify(next)); } catch { /* private mode */ } return next; }), [key]);
   return [v, save];
 }
+const AWAY = 4 * 36e5;
+/** When your last look at Discover ended, so what turned up since then can be called new. Four hours away ends a visit. */
+export function useLastVisit(): string {
+  const [since, set] = useState("");
+  useEffect(() => {
+    const note = () => { try { const v = JSON.parse(localStorage.getItem("shortlist:visit") ?? "{}"), from = v.last && Date.now() - Date.parse(v.last) > AWAY ? v.last : v.since ?? ""; localStorage.setItem("shortlist:visit", JSON.stringify({ last: new Date().toISOString(), since: from })); set(from); } catch { /* private mode */ } };
+    const tick = () => { if (document.visibilityState === "visible") note(); }, t = setInterval(tick, 60_000);
+    note(); document.addEventListener("visibilitychange", note);
+    return () => { note(); clearInterval(t); document.removeEventListener("visibilitychange", note); };
+  }, []);
+  return since;
+}
+/** "9 AM", "yesterday", "Friday", "Dec 3". */
+export function sinceWhen(iso: string): string {
+  const d = new Date(iso), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 864e5);
+  return days < 1 ? d.toLocaleTimeString("en-US", { hour: "numeric" }) : days === 1 ? "yesterday" : days < 7 ? d.toLocaleDateString("en-US", { weekday: "long" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 /** "" follows the device. The choice is applied before the first paint in main.tsx. */
 export type Theme = "" | "light" | "dark";
 export const paint = (t: Theme) => { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; };

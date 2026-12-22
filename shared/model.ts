@@ -129,7 +129,7 @@ export interface OppItem {
   id: string; title: string; organization: string; category: Category; type: OppType; status: Status; group: Group;
   priority: Priority; season: string; availability: Availability; url: string | null; applyUrl: string | null;
   eligibilityState: Eligibility; extraction: "none" | "pending" | "done" | "failed";
-  snoozedUntil: string | null; archivedAt: string | null; appliedOn: string | null;
+  snoozedUntil: string | null; archivedAt: string | null; appliedOn: string | null; /** Held for the year you'd fit it. */ held: boolean;
   tags: string[]; next: NextAction; nextDate: NextDate | null; progress: { done: number; total: number };
   audience: Audience; traits: Trait[]; standing: number; location: string; compensation: string;
   lane: Lane; /** Why it's probably not worth your time. Empty when it is. */ weak: string;
@@ -171,7 +171,10 @@ export interface Settings {
   gmailScanDays: number; aiEnabled: boolean; profile: Profile;
 }
 
-export type Mark = "applied" | "started" | "saved";
+/** Where something on your list stands: sent, under way, saved, held for a later year, or finished. */
+export type Mark = "applied" | "started" | "saved" | "later" | "done";
+/** Something already on your list that a search in Discover turned up. */
+export interface Mine { id: string; title: string; organization: string; season: string; mark: Mark; label: string; appliedOn: string | null }
 export interface Match {
   id: string; from: "discovery" | "library"; opportunityId: string | null; title: string; organization: string; category: Category;
   season: string; url: string; location: string; compensation: string; state: "confirmed" | "check_first";
@@ -179,5 +182,6 @@ export interface Match {
   reason: string; step: string; checks: string[]; source: string; evidenceUrl: string; checkedAt: string; postedAt: string | null;
   audience: Audience; traits: Trait[]; isNew?: boolean; weak?: string; /** Others from the same company, held back so one name can't fill the page. */ more?: number; similarTo?: { id: string; title: string; mark?: Mark } | null;
   /** Set once it's on your list. */ mark?: Mark;
+  /** Set when you're too early for it: the season you'd fit, when it comes back, and whether that's already here. */ early?: { season: string; back: string; now: boolean }; /** This year's posting has ended. */ closed?: boolean;
   /** A few lines about the role, sent only when you go through them one at a time. */ about?: string;
 }

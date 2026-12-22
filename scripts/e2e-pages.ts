@@ -9,9 +9,11 @@ import { fileURLToPath } from "node:url";
 import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { servePages } from "./static.ts";
 
-const parts = ["alone", "sync", "tabs", "look", "discover"], part = process.env.E2E_PART, shots = process.env.SHOTS, safari = process.env.BROWSER === "webkit";
+const parts = ["alone", "sync", "tabs", "look", "discover", "later"], part = process.env.E2E_PART, shots = process.env.SHOTS, safari = process.env.BROWSER === "webkit";
 if (!part) {
-  const began = performance.now(), codes = await Promise.all(parts.map((E2E_PART) => new Promise<number>((ok) => spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, E2E_PART }, stdio: "inherit" }).on("exit", (c) => ok(c ?? 1)))));
+  const began = performance.now(), codes: number[] = [], waiting = [...parts];
+  // Each part drives its own browser. More than five at once can starve a small machine until pages time out.
+  await Promise.all(Array.from({ length: 5 }, async () => { for (let E2E_PART = waiting.shift(); E2E_PART; E2E_PART = waiting.shift()) codes.push(await new Promise<number>((ok) => spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, E2E_PART }, stdio: "inherit" }).on("exit", (c) => ok(c ?? 1)))); }));
   console.log(`${codes.every((c) => !c) ? "All tests of the published version passed" : "Some tests of the published version failed"} in ${((performance.now() - began) / 1000).toFixed(1)} s`);
   process.exit(Math.max(...codes));
 }
@@ -66,6 +68,37 @@ cpSync("dist-pages", dir, { recursive: true });
 const servers = await Promise.all([port, port + 10].map((n) => servePages(dir, n, "/shortlist/", { "listings/latest.json": () => JSON.stringify({ v: 1, builtAt, count: items.length }), "listings/listings.json": () => JSON.stringify(feed()) })));
 const browser = safari ? await webkit.launch() : await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" });
 
+if (part === "later") {
+  const kittiwake = job(400, `Trading Systems Intern - ${S}`, "Kittiwake", { description: `You will build tools with Python. Must be graduating in ${year + 1}.` }), petrel = job(401, "Sophomore Launch Program", "Petrel", { type: "program", description: "Current sophomores only. Travel and housing are covered." });
+  items.push(kittiwake, petrel);
+  const { p } = await visit(browser), tab = (name: string) => p.getByRole("button", { name, exact: true }), search = (t: string) => p.getByLabel("Search listings").fill(t), said = (t: string | RegExp) => p.locator(".filter-line", { hasText: t }).waitFor(), publish = async () => { builtAt = new Date().toISOString(); await go(p, "settings/sources"); await go(p, "discover"); };
+  await p.goto(base); await ready(p); await go(p, "settings/profile"); await p.getByLabel("Class year").selectOption("first-year"); await p.getByRole("button", { name: "Save profile" }).click(); await toast(p, "Profile saved");
+  await step("Searching Discover shows what's already on your list", async () => {
+    await go(p, "discover"); await match(p, "Software Engineer Intern").getByRole("button", { name: /^Save / }).click(); await match(p, "Machine Learning Intern").getByRole("button", { name: /^Mark .* as applied$/ }).click(); await match(p, "Machine Learning Intern").getByRole("button", { name: /^Applied: / }).waitFor(); await go(p, "discover");
+    await search("lakemont"); await p.locator(".mine").getByRole("button", { name: "Saved: Software Engineer Intern. Open it" }).waitFor(); await p.getByText("No other listings match").waitFor();
+    await search("intern northwind"); await p.locator(".mine").getByRole("button", { name: /^Applied \w{3} \d+: Machine Learning Intern/ }).click(); await p.locator("aside.detail").getByText("Northwind").first().waitFor(); await p.keyboard.press("Escape"); await search("fernbank 7"); await p.locator(".match").first().waitFor(); check((await p.locator(".mine").count()) === 0, "claimed something was on the list");
+  });
+  await step("Closing soon shows only listings with a near deadline", async () => { await go(p, "discover"); await p.getByRole("button", { name: /^Closing soon/ }).click(); await said(/^1 closing within three weeks/); check((await p.locator(".match").count()) === 1, "more than one shown"); await match(p, "First-Year Explorer Program").waitFor(); await tab("Clear").click(); await said("picks worth a look"); });
+  await step("What turned up since your last visit can be shown on its own", async () => {
+    check((await p.locator(".match .new").count()) === 0, "everything was called new on the first visit");
+    await go(p, "calendar"); await p.evaluate(() => { const last = new Date().toISOString(); localStorage.setItem("shortlist:visit", JSON.stringify({ last, since: last })); }); items.push(job(402, "Night Shift Compiler Intern", "Dunlin")); await publish();
+    await match(p, "Night Shift Compiler Intern").locator(".new").waitFor({ timeout: 15_000 }); await p.getByRole("button", { name: /^New since/ }).click(); await said(/^1 new since/); check((await p.locator(".match").count()) === 1, "old listings were called new"); await tab("Clear").click();
+  });
+  await step("Too early sorts good roles by the summer you'd fit", async () => {
+    await tab("Everything").click(); await said("best first"); await search("kittiwake"); await p.getByText("1 more match is for students further along").waitFor(); await p.getByRole("button", { name: "See Too early" }).click(); await match(p, "Trading Systems Intern").getByText(`Asks for graduation ${year + 1}`).waitFor(); await search("");
+    await match(p, "Sophomore Launch Program").waitFor(); const heads = await p.locator(".season h2").evaluateAll((l) => l.map((h) => h.firstChild!.textContent! + h.childNodes[1]!.textContent!)); check(heads.join() === `For Summer ${year + 1},For Summer ${year + 2}`, heads.join()); if (shots) await p.screenshot({ path: join(shots, "too-early.png") });
+  });
+  await step("Remind me puts one on your list for that year, and Undo takes it back", async () => {
+    const m = match(p, "Trading Systems Intern"), remind = () => m.getByRole("button", { name: /^Remind me about/ }), set = m.getByRole("button", { name: /^Reminder set: / }); await remind().click(); await set.waitFor(); await p.locator(".toast").last().getByRole("button", { name: "Undo" }).click(); await remind().click(); await set.waitFor();
+    await go(p, "opportunities"); await row(p, "Trading Systems Intern").getByText(`You'd fit for Summer ${year + 2}`).waitFor(); check(!(await row(p, "Trading Systems Intern").innerText()).includes(S), "kept this year's date in the name"); await go(p, "discover?view=early"); await match(p, "Sophomore Launch Program").waitFor(); check(!p.url().includes("view="), "the address kept its shortcut"); check((await match(p, "Trading Systems Intern").count()) === 0, "still offered after the reminder was set");
+  });
+  await step("Both last when this year's postings come down", async () => {
+    items.splice(items.indexOf(kittiwake), 1); items.splice(items.indexOf(petrel), 1); await publish(); check((await tab("Too early").getAttribute("aria-pressed")) === "false", "Discover opened on Too early"); await tab("Too early").click(); await match(p, "Sophomore Launch Program").getByText("This posting has closed").waitFor({ timeout: 15_000 });
+    await go(p, "opportunities"); await row(p, "Trading Systems Intern").getByText("You'd fit for").waitFor(); await go(p, "updates"); check((await p.getByText("may have closed").count()) === 0, "sent an alert about a posting that was meant to end");
+  });
+  await step("It fits a phone", async () => { await p.setViewportSize({ width: 375, height: 812 }); await go(p, "discover"); for (const t of ["Too early", "Everything", "Best picks"]) { await tab(t).click(); await p.locator(".match").first().waitFor(); check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${t} is wider than the phone`); } });
+}
+
 if (part === "discover") {
   // Enough listings to press "Show more" twice, plus the kinds of posting that used to slip through.
   items.push(...Array.from({ length: 60 }, (_, i) => job(200 + i, `Backend Intern ${String(i).padStart(2, "0")}`, `Harbor ${i}`)), job(300, "Robotics Software Intern", "Kestrel", { degrees: ["Bachelor's", "Master's"], description: "You will build tools with Python.\nCurrently pursuing a Master's degree or PhD in Computer Science." }), job(301, "Data Platform Intern", "Osprey", { description: "You will build tools with Python. Must be graduating in 2027 or 2028." }), job(302, "Search Intern", "Heron", { description: "" }));
@@ -94,7 +127,7 @@ if (part === "discover") {
   });
   await step("They're gone from Discover the next time you come, and on your list", async () => {
     const marked = await p.locator(".match.marked .match-title").allInnerTexts(); check(marked.length === 3, `${marked.length} marked rows`); await p.getByRole("link", { name: "Applications" }).click(); await p.locator(".row").first().waitFor(); await p.getByRole("link", { name: "Discover" }).click(); await p.locator(".match").first().waitFor(); check((await p.locator(".match.marked").count()) === 0, "still marked in Discover");
-    for (const t of marked) { await p.getByLabel("Search listings").fill(t); await p.getByText("Nothing matches").waitFor(); await p.getByLabel("Search listings").fill(""); await p.locator(".match").first().waitFor(); }
+    for (const t of marked) { await p.getByLabel("Search listings").fill(t); await p.locator(".mine", { hasText: t }).waitFor(); await p.getByText("No other listings match").waitFor(); await p.getByLabel("Search listings").fill(""); await p.locator(".match").first().waitFor(); }
     await go(p, "opportunities"); for (const t of marked) { await p.getByLabel("Search opportunities").fill(t); await row(p, t).waitFor(); }
   });
 }

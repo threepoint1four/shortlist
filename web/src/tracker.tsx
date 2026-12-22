@@ -108,6 +108,7 @@ function GroupRows({ g, base, today, picked, toggle, shown, show }: ViewProps & 
 
 /** What helps you decide: a real step when there is one, otherwise what it pays and who it's for. */
 export const gist = (i: OppItem, weak?: boolean) => (i.extraction === "pending" ? "Reading the page…" : weak ? i.weak : i.next.taskId || i.next.eventId || !UNSENT.includes(i.group) ? i.next.text
+  : i.held ? `You'd fit for ${i.season}`
   : [i.compensation, i.audience && i.audience !== "open" ? AUDIENCES[i.audience] : ""].filter(Boolean).join(". ") || (i.next.text === "Apply" ? "" : i.next.text));
 export function Row({ i, today, picked, toggle, byStage = true, weak }: { i: OppItem; today: string; picked?: boolean; toggle?: (i: OppItem) => void; byStage?: boolean; weak?: boolean }) {
   return <li className={`row${picked ? " picked" : ""}`} onKeyDown={(e) => {

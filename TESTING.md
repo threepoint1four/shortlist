@@ -1,6 +1,6 @@
 # What was tested
 
-Last run December 21, 2026, on macOS with Node 22.18 and Chrome. All 158 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 33 checks of the browser version.
+Last run December 22, 2026, on macOS with Node 22.18 and Chrome. All 202 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 41 checks of the browser version.
 
 The browser checks used a separate demo database with 532 made-up opportunities: long titles, several seasons, undated research leads, and 58 items in one status.
 
@@ -21,6 +21,9 @@ The browser checks used a separate demo database with 532 made-up opportunities:
 | Best picks leaves out roles for other levels, fields, seasons, and countries, and holds each company to three | Pass | Rules, and by reading the results on real listings |
 | Roles whose text asks for a master's or PhD, another class year, or an earlier graduation date aren't suggested to a first-year, whatever the job site's tags say | Pass | Rules built from real postings, a comparison of old and new results on 5,255 listings, and browser |
 | Show more stays open, and rows keep their place while you save, start, apply, or undo. Applied is green and Saved is yellow in light and dark | Pass | Rules and browser |
+| Searching Discover shows matching items from your own list, with their status | Pass | Rules and browser |
+| Closing soon and New since your last visit show only what they say, and a first visit calls nothing new | Pass | Rules and browser. The time away was simulated |
+| Roles you're too early for are grouped by the summer you'd fit; Remind me, Undo, and coming back in the right year work, and a reminder survives the old posting closing | Pass | Rules, with the clock moved ahead, and browser |
 | Weak items on your own list are set aside with a reason; starring, planning, or starting one keeps it | Pass | Rules and browser |
 | Going through applications one at a time, by keyboard, with Undo; being asked about an application when you come back | Pass | Browser. Coming back was simulated with a focus event |
 | One-tap filters for class year, startups, Bay Area, and travel or housing help, alone and combined | Pass | Rules and browser |
@@ -38,6 +41,7 @@ These checks serve the built site the way GitHub Pages does, with made-up listin
 | A first visit shows today's listings with nothing to set up, and asks no other site for anything | Pass | Browser |
 | Applied, Save, Delete, Undo, and Restore, still there after a reload; every address can be reloaded or bookmarked | Pass | Browser |
 | Two open tabs share one list, and closing either leaves the other working | Pass | Browser |
+| Updating the site keeps everything saved, with an old tab still open, and after going back to the old version and forward again | Pass | Browser, from the published version to this one |
 | A list from the computer version comes across once, however often the file is read | Pass | Rules and browser, and with a real list of 70 items, compared field by field |
 | A laptop and a phone end up with the same list: separate edits combine, deletes carry over, an edit beats a delete, and nothing keeps bouncing between them | Pass | Rules and browser, with the stand-in |
 | A public repository or a bad key is refused in plain words, and the key is never in the saved file | Pass | Rules and browser |

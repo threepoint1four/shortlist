@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, Circle, Clock, Ellipsis, EyeOff, Pencil, RefreshCw, Search, Trash2, X } from "lucide-react";
-import { CATEGORIES, EVENT_TYPES, STATUSES, STATUS_KEYS, type Match, type OppItem, type Status } from "../../shared/model.ts";
+import { ArrowLeft, Bell, Bookmark, Check, ChevronLeft, ChevronRight, Circle, Clock, Ellipsis, EyeOff, Pencil, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { CATEGORIES, EVENT_TYPES, STATUSES, STATUS_KEYS, type Match, type Mine, type OppItem, type Status } from "../../shared/model.ts";
 import { addDays, formatDate, formatTime, relativeDate, weekday } from "../../shared/dates.ts";
 import type { CalendarEntry } from "../../server/opps.ts";
 import type { Suggestion } from "../../server/gmail.ts";
-import { A, WEB, act, ago, api, go, openItem, plural, typing, useApi, useDebounced, useMedia, useStored, when } from "./lib.tsx";
-import { Button, DateLabel, Empty, IconButton, Loading, OrgMark, Popover, MenuItem, Problem, QuickFilters, StageMark, type Quick } from "./ui.tsx";
+import { A, WEB, act, ago, api, go, openItem, plural, typing, useApi, useDebounced, useLastVisit, useMedia, useStored, useUrl, setParam, sinceWhen, when } from "./lib.tsx";
+import { Button, Chip, DateLabel, Empty, IconButton, Loading, OrgMark, Popover, MenuItem, Problem, QuickFilters, StageMark, type Quick } from "./ui.tsx";
 import { ApplyLink, MarkBox, RowActions, actOn, markApplied, remove, snooze, useHeld, type Target } from "./actions.tsx";
 import { openAdd } from "./add.tsx";
 
@@ -78,30 +78,76 @@ export function MatchRow({ m, today, compact, onOrg }: { m: Match; today: string
   </div>}</li>;
 }
 
+type View = "picks" | "all" | "early";
+const VIEWS: [View, string][] = [["picks", "Best picks"], ["all", "Everything"], ["early", "Too early"]];
+interface DiscoverData { items: Match[]; total: number; kept: number; counts: Record<string, number>; since: string | null; soon: number; fresh: number; early: number; mine?: { items: Mine[]; total: number }; view: View; year: string; today: string; runs: RunInfo }
 export function Discover() {
-  const [view, setView] = useStored<"picks" | "all">("discover:view", "picks"), [text, setText] = useState(""), q = useDebounced(text.trim());
+  const [usual, setUsual] = useStored<View>("discover:view", "picks"), [later, setLater] = useState(false), [text, setText] = useState(""), q = useDebounced(text.trim()), visit = useLastVisit(), url = useUrl();
   const [cat, setCat] = useStored("discover:category", ""), [sort, setSort] = useStored("discover:sort", "match"), [state, setState] = useState("new"), [quick, setQuick] = useStored<Quick>("discover:quick", { audience: "", area: "" });
-  const query = { category: cat, sort, state, view: q ? "all" : view, q, ...quick }, narrowed = !!(quick.audience || quick.area || cat || q);
+  const [soon, setSoon] = useState(false), [fresh, setFresh] = useState(false);
+  // Best picks or Everything is remembered. Too early is a place to look in on, so Discover never opens there by itself.
+  const chosen: View = later ? "early" : usual, setView = (v: View) => { setLater(v === "early"); if (v !== "early") setUsual(v); };
+  // A notice about roles whose year has come links straight to them.
+  useEffect(() => { if (new URLSearchParams(location.search).get("view") !== "early") return; setLater(true); setText(""); setState("new"); setParam("view", null, true); }, [url]);
+  // A search looks past Best picks. Too early keeps to its own list, and only makes sense for listings you haven't put away.
+  const view: View = state !== "new" ? "all" : chosen === "picks" && q ? "all" : chosen, early = view === "early", live = state === "new" && !early, on = { soon: soon && live, fresh: fresh && live };
+  const query = { category: cat, sort: on.soon ? "deadline" : sort, state, view, q, ...quick, ...(early && { audience: "" }), ...(on.soon && { soon: "1" }), ...(on.fresh && { fresh: "1" }) }, narrowed = !!((quick.audience && !early) || quick.area || cat || q || on.soon || on.fresh);
   // How far you've opened this list. A different search or filter starts from the top, and nothing you do to a row changes it.
-  const key = JSON.stringify(query), [open, setOpen] = useState({ key, n: 0 }), n = Math.max(q ? 50 : 20, open.key === key ? open.n : 0), held = useHeld();
-  const { data: d, error, refetch, isPlaceholderData: loading } = useApi<{ items: Match[]; total: number; kept: number; counts: Record<string, number>; today: string; runs: RunInfo }>(`/discover?${new URLSearchParams({ ...query, limit: String(n), ...(held.length && { keep: held.join(",") }) })}`);
-  const running = !!d?.runs.running;
+  const key = JSON.stringify(query), [open, setOpen] = useState({ key, n: 0 }), n = Math.max(q || early ? 50 : 20, open.key === key ? open.n : 0), held = useHeld();
+  const { data, error, refetch, isPlaceholderData: loading } = useApi<DiscoverData>(`/discover?${new URLSearchParams({ ...query, limit: String(n), ...(visit && { since: visit }), ...(held.length && { keep: held.join(",") }) })}`);
+  // The last list stays up while the next one loads, except across Too early, whose rows are a different kind.
+  const d = data && (data.view === "early") === early ? data : undefined, running = !!data?.runs.running, since = data ? data.since : visit;
   useEffect(() => { if (!running) return; const t = setInterval(() => refetch(), 4000); return () => clearInterval(t); }, [running, refetch]);
-  const items = d?.items ?? [], left = d ? d.total - d.kept : 0, clear = () => { setQuick({ audience: "", area: "" }); setCat(""); setText(""); };
+  const items = d?.items ?? [], left = d ? d.total - d.kept : 0, clear = () => { setQuick({ audience: "", area: "" }); setCat(""); setText(""); setSoon(false); setFresh(false); }, show = (v: View) => { setView(v); setState("new"); scrollTo(0, 0); };
+  const said = !d ? "" : state !== "new" ? plural(d.total, "listing") : on.soon ? `${left} closing within three weeks. Most listings don't give a date.` : on.fresh ? `${left} new since ${sinceWhen(since || d.today)}` : early ? `${plural(left, "good role")} to come back for` : narrowed ? plural(left, "match", "matches") : view === "picks" ? `${plural(left, "pick")} worth a look` : `${plural(left, "listing")}, best first`;
+  // The line describes the list you can see, so it waits for the new one.
+  const line = useRef(""); if (!loading) line.current = said;
+  const also = d && !early && q && d.early > 0 && <p className="also">{plural(d.early, "more match", "more matches")} {d.early === 1 ? "is" : "are"} for students further along. <button type="button" className="link" onClick={() => show("early")}>See Too early</button></p>;
   return <><div className="toolbar">
-    <div className="search"><Search size={16} aria-hidden="true" /><input type="search" placeholder="Search all listings" aria-label="Search listings" value={text} onChange={(e) => setText(e.target.value)} />{text && <IconButton label="Clear search" onClick={() => setText("")}><X size={14} /></IconButton>}</div>
-    <div className="segmented text" role="group" aria-label="Which listings"><button type="button" aria-pressed={view === "picks" && !q} onClick={() => { setView("picks"); setText(""); }}>Best picks</button><button type="button" aria-pressed={view === "all" || !!q} onClick={() => { setView("all"); }}>Everything</button></div>
+    <div className="search"><Search size={16} aria-hidden="true" /><input type="search" placeholder="Search listings and your list" aria-label="Search listings and your list" value={text} onChange={(e) => setText(e.target.value)} />{text && <IconButton label="Clear search" onClick={() => setText("")}><X size={14} /></IconButton>}</div>
+    <div className="segmented text" role="group" aria-label="Which listings">{VIEWS.map(([v, l]) => <button key={v} type="button" aria-pressed={view === v} onClick={() => { if (v === "picks") setText(""); show(v); }}>{l}</button>)}</div>
     <span className="spacer" />
     <select className="select-quiet" aria-label="Type" value={cat} onChange={(e) => { setCat(e.target.value); }}><option value="">All types</option>{Object.entries(CATEGORIES).filter(([k]) => d?.counts[k] || k === cat).map(([k, l]) => <option key={k} value={k}>{l} ({d?.counts[k] ?? 0})</option>)}</select>
-    <select className="select-quiet" aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}><option value="match">Best first</option><option value="new">Newest</option><option value="deadline">Deadline</option></select>
+    {!early && <select className="select-quiet" aria-label="Sort" value={query.sort} disabled={on.soon} onChange={(e) => setSort(e.target.value)}><option value="match">Best first</option><option value="new">Newest</option><option value="deadline">Deadline</option></select>}
     <select className="select-quiet" aria-label="Show" value={state} onChange={(e) => setState(e.target.value)}><option value="new">To review</option><option value="snoozed">Snoozed</option><option value="dismissed">Removed</option></select></div>
-    <QuickFilters value={quick} onChange={setQuick} />
-    <div className="filter-line"><span className="muted" aria-live="polite">{!d ? "" : state !== "new" ? plural(d.total, "listing") : narrowed ? plural(left, "match", "matches") : view === "picks" ? `${plural(left, "pick")} worth a look` : `${plural(left, "listing")}, best first`}</span>{narrowed && <button type="button" className="link" onClick={clear}>Clear</button>}
+    <QuickFilters value={quick} onChange={setQuick} years={!early}>{live && <><Chip on={soon} label="Closing soon" n={d?.soon} onClick={() => setSoon(!soon)} />{since && <Chip on={fresh} label={`New since ${sinceWhen(since)}`} n={d?.fresh} onClick={() => setFresh(!fresh)} />}</>}</QuickFilters>
+    <div className="filter-line"><span className="muted" aria-live="polite">{line.current}</span>{narrowed && <button type="button" className="link" onClick={clear}>Clear</button>}
       <span className="check-line"><span className="small run-note">{running ? "Checking sources…" : `Checked ${ago(d?.runs.last?.at)}`}</span><Button kind="quiet" className="run-now" aria-label="Check for new listings" icon={<RefreshCw size={15} className={running ? "spin" : ""} />} disabled={running} onClick={() => act(api("/run/discovery", "POST", {}), "Checking sources. This can take a minute")}><span>Check now</span></Button></span></div>
     {error && <Problem error={error} retry={refetch} stale={!!d} />}
-    {!d ? !error && <Loading rows={10} /> : items.length === 0 && narrowed ? <Empty title="Nothing matches"><Button onClick={clear}>Clear search and filters</Button>{view === "picks" && !q && <Button kind="quiet" onClick={() => setView("all")}>Look through everything</Button>}</Empty> : items.length === 0 ? <Empty title={state !== "new" ? "Nothing here" : running ? "Looking for listings" : "You're all caught up"}>{state === "new" && <>{d.runs.next ? `The next check is ${when(d.runs.next)}.` : "Daily checks are off. Turn them on in Settings."}{view === "picks" && <p><Button onClick={() => setView("all")}>Look through everything</Button></p>}</>}</Empty>
-      : <ul className="matches full">{items.map((m) => state === "new" ? <MatchRow key={m.id} m={m} today={d.today} onOrg={(o) => { setText(o); scrollTo(0, 0); }} /> : <li key={m.id} className="match plain-row"><OrgMark name={m.organization} /><div className="match-body"><a className="match-title" href={m.url} target="_blank" rel="noreferrer">{m.title}</a><small>{m.organization}</small></div><Button onClick={() => act(api(`/discover/${m.id}`, "POST", { action: "restore" }), "Back in Discover")}>Bring back</Button></li>)}</ul>}
-    {d && items.length < d.total && <div className="more center"><button type="button" disabled={loading} onClick={() => setOpen({ key, n: items.length + 20 })}>Show {Math.min(20, d.total - items.length)} more of {d.total - items.length}</button></div>}</>;
+    {d?.mine && <OnYourList mine={d.mine} today={d.today} q={q} />}
+    {!!d?.mine?.total && items.length > 0 && !early && <h2 className="found">Listings</h2>}
+    {!d ? !error && <Loading rows={10} />
+      : items.length > 0 ? early ? <EarlyList items={items} />
+        : <ul className="matches full">{items.map((m) => state === "new" ? <MatchRow key={m.id} m={m} today={d.today} onOrg={(o) => { setText(o); scrollTo(0, 0); }} /> : <li key={m.id} className="match plain-row"><OrgMark name={m.organization} /><div className="match-body"><a className="match-title" href={m.url} target="_blank" rel="noreferrer">{m.title}</a><small>{m.organization}</small></div><Button onClick={() => act(api(`/discover/${m.id}`, "POST", { action: "restore" }), "Back in Discover")}>Bring back</Button></li>)}</ul>
+      : early && !d.year ? <Empty title="Add your class year"><p>Then good roles that want someone further along wait here until you fit.</p><p><Button onClick={() => go("/settings/profile")}>Open your profile</Button></p></Empty>
+      : d.mine?.total ? <p className="also">No other listings match.</p>
+      : narrowed ? <Empty title={on.soon && !q ? "No deadlines in the next three weeks" : on.fresh && !q && since ? `Nothing new since ${sinceWhen(since)}` : "Nothing matches"}><Button onClick={clear}>Clear search and filters</Button>{view === "picks" && <Button kind="quiet" onClick={() => show("all")}>Look through everything</Button>}</Empty>
+      : <Empty title={state !== "new" || early ? "Nothing here" : running ? "Looking for listings" : "You're all caught up"}>{early ? "No good role is waiting on your class year right now." : state === "new" && <>{d.runs.next ? `The next check is ${when(d.runs.next)}.` : "Daily checks are off. Turn them on in Settings."}{view === "picks" && <p><Button onClick={() => show("all")}>Look through everything</Button></p>}</>}</Empty>}
+    {d && items.length < d.total && <div className="more center"><button type="button" disabled={loading} onClick={() => setOpen({ key, n: items.length + 20 })}>Show {Math.min(20, d.total - items.length)} more of {d.total - items.length}</button></div>}{also}</>;
+}
+
+/** Grouped by the season you'd fit, soonest first. */
+function EarlyList({ items }: { items: Match[] }) {
+  const seasons = [...new Set(items.map((m) => m.early!.season))];
+  return <>{seasons.map((s) => { const l = items.filter((m) => m.early!.season === s), e = l[0]!.early!; return <section key={s} className="season" aria-label={`For ${s}`}><h2>For {s}<small>{e.now ? "This is your year, so look for the new posting" : `Reminders come back in ${formatDate(e.back, "", "month")}`}</small></h2><ul className="matches full">{l.map((m) => <EarlyRow key={m.id} m={m} />)}</ul></section>; })}</>;
+}
+/** A good role that wants someone further along. The year you'd fit is the heading above it, so the row says why and offers to bring it back. */
+function EarlyRow({ m }: { m: Match }) {
+  const e = m.early!, t = asTarget(m);
+  return <li className={`match${m.mark ? " marked" : ""}`}><OrgMark name={m.organization || m.title} /><div className="match-body">
+    <div className="match-top"><a className="match-title" href={m.url} target="_blank" rel="noreferrer">{m.title}</a>{m.isNew && <span className="new">New</span>}</div>
+    <small>{[m.organization, place(m.location)].filter(Boolean).join(", ")}</small><p>{m.reason}</p>
+    <small className="source">{m.closed ? `This posting has closed. ` : ""}From <a href={m.evidenceUrl} target="_blank" rel="noreferrer">{m.source}</a>, checked {ago(m.checkedAt)}.</small>
+  </div><div className="row-actions">{m.mark && m.opportunityId ? <MarkBox mark={m.mark} id={m.opportunityId} row={m.id} title={m.title} /> : <>
+    <Button kind="plain" icon={e.now ? <Bookmark size={15} /> : <Bell size={15} />} aria-label={`${e.now ? "Save" : "Remind me about"} ${m.title}`} title={e.now ? "Put it on your list" : `Put it on your list in ${formatDate(e.back, "", "month")}`} onClick={() => act(actOn(m.id, "later"), e.now ? "Saved to your list" : `It'll be back in ${formatDate(e.back, "", "month")}`)}><span>{e.now ? "Save" : "Remind me"}</span></Button>
+    <IconButton label={`Not for me: ${m.title}`} title="Not for me" onClick={() => remove([t])}><Trash2 size={16} /></IconButton></>}</div></li>;
+}
+/** What a search found on your own list, so you know before you apply twice. */
+function OnYourList({ mine, today, q }: { mine: { items: Mine[]; total: number }; today: string; q: string }) {
+  if (!mine.total) return null;
+  return <section className="mine" aria-label="On your list"><h2>On your list</h2><ul>{mine.items.map((i) => <li key={i.id}><OrgMark name={i.organization || i.title} /><div><button type="button" className="match-title" onClick={() => openItem(i.id)}>{i.title}</button><small>{[i.organization, i.season].filter(Boolean).join(", ")}</small></div>
+    <MarkBox mark={i.mark} id={i.id} row={i.id} title={i.title} text={i.appliedOn && i.mark === "applied" ? `${i.label} ${formatDate(i.appliedOn, today)}` : i.label} /></li>)}</ul>
+    {mine.total > mine.items.length && <button type="button" className="link" onClick={() => { try { localStorage.setItem("shortlist:all:filters", JSON.stringify({ q })); } catch { /* private mode */ } go("/opportunities"); }}>See all {mine.total} on your list</button>}</section>;
 }
 
 /** One application at a time. The line-up is set when you open the page, so nothing moves while you work through it. */

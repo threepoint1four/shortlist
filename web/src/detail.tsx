@@ -32,7 +32,7 @@ function Body({ d, today }: { d: OppDetail; today: string }) {
     <div className="detail-scroll">
       <header className="detail-head"><OrgMark name={d.organization || d.title} /><div><Edit className="title" value={d.title} label="Name" onSave={(title) => save({ title })} required /><Edit className="org" value={d.organization} label="Organization" placeholder="Add organization" onSave={(organization) => save({ organization })} /></div></header>
       {d.archivedAt && <p className="notice">You deleted this. <button type="button" className="link" onClick={() => restore([d.id])}>Put it back on your list</button></p>}
-      {d.snoozedUntil && d.snoozedUntil > today && <p className="notice">Snoozed until {formatDate(d.snoozedUntil, today)}. <button type="button" className="link" onClick={() => save({ snoozedUntil: null }, "Back in your list")}>Bring it back</button></p>}
+      {d.snoozedUntil && d.snoozedUntil > today && <p className="notice">{d.held ? <>Set aside until {formatDate(d.snoozedUntil, today)}, when {d.season} postings start to appear.</> : <>Snoozed until {formatDate(d.snoozedUntil, today)}.</>} <button type="button" className="link" onClick={() => save({ snoozedUntil: null }, "Back in your list")}>Bring it back</button></p>}
       {d.extraction === "pending" && <p className="notice"><RefreshCw size={14} className="spin" />Reading the page for details…</p>}
       {d.extraction === "failed" && <p className="notice warn">{d.extractionError} Your link is saved. <button type="button" className="link" onClick={() => act(api(`${p}/extract`, "POST", {}), null)}>Try again</button></p>}
       {d.extraction === "done" && d.extractionError && <p className="notice">{d.extractionError} Add it below if it's right.</p>}

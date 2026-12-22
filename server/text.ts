@@ -103,15 +103,23 @@ const ANY_YEAR = String.raw`(?:sophomores?|juniors?|seniors?|freshm[ae]n|(?:firs
 const STATES_YEAR = new RegExp(`(?:^|\\()(?:[-•*·–]\\s*)?(?:you(?:['’]re| are) |are |be )?(?:an? )?(?:(?:current|currently|college|rising|active) )*(?:an? )?${ANY_YEAR}\\b|\\b(?:enrolled|pursuing|studying|students?)\\b[^.;\\n]{0,80}\\bas (?:an? )?(?:(?:current|rising) )?${ANY_YEAR}\\b`, "i");
 const LOOSELY = /\b(mostly|primarily|mainly|prefer\w*|preference|priority|ideal\w*|encourag\w*|particularly|especially|typically|generally|usually|welcomed?|such as|includ\w+|mentor\w*|recruit\w*|considered)\b/i;
 
-/** Rules decide eligibility. The result always says what it was based on and what still needs a look. */
-export function checkEligibility(raw: string, degrees: string[], p: Profile, org = "", day = new Date().toISOString().slice(0, 10)): { state: Eligibility; notes: string[]; checks: string[] } {
+export const COLLEGE_YEARS: Profile["year"][] = ["first-year", "sophomore", "junior", "senior"];
+const plus = (m: string, k: number) => (/^(0000|9999)/.test(m) ? m : `${+m.slice(0, 4) + k}${m.slice(4)}`);
+
+/**
+ * Rules decide eligibility. The result always says what it was based on and what still needs a look.
+ * `wait` is how many years until you'd fit, when time is the only thing in the way. Otherwise it's 0.
+ */
+export function checkEligibility(raw: string, degrees: string[], p: Profile, org = "", day = new Date().toISOString().slice(0, 10)): { state: Eligibility; notes: string[]; checks: string[]; wait: number } {
   const text = spellYears(raw), notes: string[] = [], checks: string[] = [];
-  let bad = false, positive = false;
-  const undergrad = ["first-year", "sophomore", "junior", "senior"].includes(p.year);
-  const d = degrees.map((x) => x.toLowerCase());
+  let bad = false, positive = false, never = false;
+  const at = COLLEGE_YEARS.indexOf(p.year), undergrad = at >= 0, later = COLLEGE_YEARS.slice(at + 1), waits: number[] = [];
+  /** Ruled out by timing alone. 0 years means waiting won't help. */
+  const tooSoon = (note: string, years: number) => { bad = true; notes.push(note); waits.push(years); };
+  const d = degrees.map((x) => x.toLowerCase()).filter((x) => x !== "incomplete"); // a tag that names no degree
   const ba = d.some((x) => /bachelor|undergrad/.test(x)), asked = degreeAsked(text);
-  if (undergrad && d.length && !ba) { bad = true; notes.push(`Listed for ${degrees.join(" and ")} students`); }
-  else if (asked.only && undergrad) { bad = true; notes.push(`Asks for ${asked.only}`); }
+  if (undergrad && d.length && !ba) { bad = never = true; notes.push(`Listed for ${degrees.filter((x) => !/^incomplete$/i.test(x)).join(" and ")} students`); }
+  else if (asked.only && undergrad) { bad = never = true; notes.push(`Asks for ${asked.only}`); }
   else {
     if (ba) notes.push("Listed for bachelor's students");
     if (asked.only && !p.year) checks.push(`Asks for ${asked.only}`);
@@ -121,60 +129,64 @@ export function checkEligibility(raw: string, degrees: string[], p: Profile, org
   const title = text.split(/\. |\n/)[0]!, gradTitle = /\b(ph\.?d|doctoral|mba|master'?s|graduate) ?(?:students?|interns?|internship|resident|candidates?)?\b/i.exec(title), newGrad = /\bnew[-\s]grad(uate)?s?\b|\buniversity grad(uate)?s?\b|\bearly[- ]career\b/i.test(title);
   if (!bad && gradTitle && !/undergraduate|bachelor|\bbs\b/i.test(title)) {
     const who = /ph|doc/i.test(gradTitle[1]!) ? "PhD students" : /mba/i.test(gradTitle[1]!) ? "MBA students" : "graduate students";
-    if (undergrad) { bad = true; notes.push(`Listed for ${who}`); } else if (!p.year) checks.push(`Listed for ${who}`);
+    if (undergrad) { bad = never = true; notes.push(`Listed for ${who}`); } else if (!p.year) checks.push(`Listed for ${who}`);
   }
   if (!bad && newGrad && !/\bintern/i.test(title)) {
-    if (undergrad && p.year !== "senior") { bad = true; notes.push("Full-time role for new graduates"); } else checks.push("Full-time role for new graduates");
+    if (undergrad && p.year !== "senior") { bad = never = true; notes.push("Full-time role for new graduates"); } else checks.push("Full-time role for new graduates");
   }
 
   // Some big names run programs for high schoolers. The graduation year they ask for is high school's, so nothing after this can rescue them.
   const teens = /\b(?:intended|designed|meant|open|only|exclusively|internship|program|fellowship|role) (?:is )?(?:for|to) (?:(?:current|graduating|exceptional|talented|rising|motivated|local) )*high[- ]school(?:ers|\s+(?:students?|seniors?|juniors?|graduates))\b[^.\n]{0,80}|\b(?:graduating|current) high[- ]school (?:students?|seniors?)\b[^.\n]{0,30}\b(?:will be invited|are invited|may apply|can apply|only)\b/i.exec(text)?.[0];
-  if (undergrad && ((teens && !/\b(college|undergrad\w*|university)\b/i.test(teens)) || /\bhigh[- ]?school(?:er|ers)?\b/i.test(title) && !/\b(undergrad\w*|college)\b/i.test(title) && !/\bin high school\b|\bteach/i.test(title))) return { state: "ineligible", notes: ["For high school students"], checks: [] };
+  if (undergrad && ((teens && !/\b(college|undergrad\w*|university)\b/i.test(teens)) || /\bhigh[- ]?school(?:er|ers)?\b/i.test(title) && !/\b(undergrad\w*|college)\b/i.test(title) && !/\bin high school\b|\bteach/i.test(title))) return { state: "ineligible", notes: ["For high school students"], checks: [], wait: 0 };
 
   const anyYear = /\b(all|any) (?:class |undergraduate )?(?:years?|undergraduates?|class standings?)\b/i.test(text);
   const sentences = whoCanApply(text), named = classYears(text).years;
-  const mine = undergrad ? YEARS.find(([k]) => k === p.year)![1].source : "", turnedAway = mine && new RegExp(`\\b(?:unable to|can(?:no|['’])t|do(?:es)? not|not able to|won['’]t|will not)\\b[^.;\\n]{0,30}\\b(?:accept|consider|hire|take)\\w*[^.;\\n]{0,60}?${mine}|\\bnot (?:open|available) to [^.;\\n]{0,30}?${mine}|${mine}[^.;\\n]{0,25} (?:are|is) (?:not (?:eligible|accepted|considered)|ineligible)`, "i").test(text);
-  if (turnedAway) { bad = true; notes.push(`Not open to ${YEAR_LABEL[p.year]}`); }
+  const turnsAway = (y: Profile["year"]) => { const who = YEARS.find(([k]) => k === y)![1].source; return new RegExp(`\\b(?:unable to|can(?:no|['’])t|do(?:es)? not|not able to|won['’]t|will not)\\b[^.;\\n]{0,30}\\b(?:accept|consider|hire|take)\\w*[^.;\\n]{0,60}?${who}|\\bnot (?:open|available) to [^.;\\n]{0,30}?${who}|${who}[^.;\\n]{0,25} (?:are|is) (?:not (?:eligible|accepted|considered)|ineligible)`, "i").test(text); };
+  const until = (open: Profile["year"][]) => { const next = later.find((y) => open.includes(y)); return next ? COLLEGE_YEARS.indexOf(next) - at : 0; };
+  if (undergrad && turnsAway(p.year)) { const open = later.filter((y) => !turnsAway(y)), asked = open.filter((y) => named.includes(y)); tooSoon(`Not open to ${YEAR_LABEL[p.year]}`, until(asked.length ? asked : open)); }
   else if (anyYear) { positive = undergrad || !p.year; notes.push("Open to all class years"); }
   else if (named.length) {
     const label = named.map((y) => YEAR_LABEL[y]).join(", ");
     if (!p.year) checks.push(`Mentions ${label}. Add your class year in Settings to check this.`);
     else if (named.includes(p.year)) { positive = true; notes.push(`Open to ${YEAR_LABEL[p.year]}`); }
-    else if (undergrad && sentences.some((s) => named.some((y) => YEARS.find(([k]) => k === y)![1].test(s)) && (/\b(must|only|required|limited to|exclusively)\b/i.test(s) || (STATES_YEAR.test(s.trim()) && !LOOSELY.test(s))))) { bad = true; notes.push(`Limited to ${label}`); }
+    else if (undergrad && sentences.some((s) => named.some((y) => YEARS.find(([k]) => k === y)![1].test(s)) && (/\b(must|only|required|limited to|exclusively)\b/i.test(s) || (STATES_YEAR.test(s.trim()) && !LOOSELY.test(s))))) tooSoon(`Limited to ${label}`, until(named));
     else checks.push(`Mentions ${label}, not your year`);
   }
 
   // Campus programs that only take their own students.
   const campus = org.match(/\bUniversity of (?:California[-, ]+)?[A-Z]\w+|[A-Z]\w+ & [A-Z]\w+(?= — )|\b[A-Z][\w&]+(?= (?:University|College|Institute|State)\b)/)?.[0];
-  if (campus && p.school && !p.school.toLowerCase().includes(campus.toLowerCase()) && new RegExp(`\\b(?:${campus.replace(/[&-]/g, ".")})\\b[^.;]{0,80}\\bonly\\b|\\bno visiting students|\\bmust be enrolled at ${campus.replace(/[&-]/g, ".")}`, "i").test(text)) { bad = true; notes.push(`Limited to ${campus} students`); }
+  if (campus && p.school && !p.school.toLowerCase().includes(campus.toLowerCase()) && new RegExp(`\\b(?:${campus.replace(/[&-]/g, ".")})\\b[^.;]{0,80}\\bonly\\b|\\bno visiting students|\\bmust be enrolled at ${campus.replace(/[&-]/g, ".")}`, "i").test(text)) { bad = never = true; notes.push(`Limited to ${campus} students`); }
 
   const there = /\b(?:residing|based|resident|living|studying|enrolled|(?:at )?(?:a )?universit(?:y|ies)|students?) in (?:the )?(Europe|UK|United Kingdom|EMEA|Hong Kong|Singapore|India|Australia|Canada|Ireland|China|mainland China|Asia|APAC)\b/i.exec(text);
   if (there && !/\b(us|u\.s\.|united states|america)\b/i.test(there.input.slice(there.index, there.index + 80))) checks.push(`For students in ${there[1]}`);
-  if (/\bcuny\b/i.test(title) && p.school && !/cuny|city (university|college)|baruch|hunter|queens college/i.test(p.school)) { bad = true; notes.push("Limited to CUNY students"); }
+  if (/\bcuny\b/i.test(title) && p.school && !/cuny|city (university|college)|baruch|hunter|queens college/i.test(p.school)) { bad = never = true; notes.push("Limited to CUNY students"); }
 
   const grad = gradRange(text);
   if (grad) {
-    const usual = usualGraduation(p.year, day);
+    const usual = usualGraduation(p.year, day), known = /^\d{4}-\d{2}$/.test(p.graduation), mine = known ? p.graduation : usual ? `${usual.year}-05` : "";
+    const fits = mine >= grad.from && mine <= grad.to, years = undergrad ? [1, 2, 3].find((k) => mine >= plus(grad.from, k) && mine <= plus(grad.to, k)) ?? 0 : 0;
     // Without your date, your class year is enough to rule out one that's years away.
-    if (!/^\d{4}-\d{2}$/.test(p.graduation) && usual && (grad.to < usual.from || grad.from > usual.to)) { bad = true; notes.push(`Asks for graduation ${grad.label}, and ${YEAR_LABEL[p.year]} usually finish in ${usual.year}`); }
-    else if (!/^\d{4}-\d{2}$/.test(p.graduation)) checks.push(`Asks for graduation ${grad.label}. Add yours in Settings to check this.`);
-    else if (p.graduation >= grad.from && p.graduation <= grad.to) { positive = true; notes.push(`Your graduation date fits (${grad.label})`); }
-    else { bad = true; notes.push(`Asks for graduation ${grad.label}`); }
+    const off = known ? !fits : !!usual && (grad.to < usual.from || grad.from > usual.to);
+    if (grad.soft && (off || !known)) checks.push(`Prefers graduation ${grad.label}${off ? "" : ". Add yours in Settings to check this."}`);
+    else if (off) tooSoon(known ? `Asks for graduation ${grad.label}` : `Asks for graduation ${grad.label}, and ${YEAR_LABEL[p.year]} usually finish in ${usual!.year}`, years);
+    else if (!known) checks.push(`Asks for graduation ${grad.label}. Add yours in Settings to check this.`);
+    else { positive = true; notes.push(`Your graduation date fits (${grad.label})`); }
   }
 
   if (/\b(?:must be|only|requires?|restricted to)[^.]{0,60}\b(u\.?s\.?|united states) citizens?|citizenship (?:is )?required|\bu\.?s\.? citizens? (?:with|who|able|eligible)\b|citizens?(?:,| \/|\/)? ?(?:nationals?,? )?(?:(?:or|and) )?(?:lawful )?permanent residents?/i.test(text)) {
     const pr = /permanent resident/i.test(text);
     if (p.workAuth === "us_citizen" || (pr && p.workAuth === "permanent_resident")) notes.push("Meets the citizenship rule");
-    else if (p.workAuth === "needs_sponsorship" || (p.workAuth === "permanent_resident" && !pr)) { bad = true; notes.push(pr ? "Limited to US citizens and permanent residents" : "Limited to US citizens"); }
+    else if (p.workAuth === "needs_sponsorship" || (p.workAuth === "permanent_resident" && !pr)) { bad = never = true; notes.push(pr ? "Limited to US citizens and permanent residents" : "Limited to US citizens"); }
     else checks.push(pr ? "Limited to US citizens and permanent residents" : "Requires US citizenship");
   } else if (/\b(not|unable to|cannot|does not|don't|doesn't)[^.]{0,40}sponsor/i.test(text)) {
-    if (p.workAuth === "needs_sponsorship") { bad = true; notes.push("Doesn't offer visa sponsorship"); }
+    if (p.workAuth === "needs_sponsorship") { bad = never = true; notes.push("Doesn't offer visa sponsorship"); }
     else if (!p.workAuth) checks.push("Doesn't offer visa sponsorship");
   }
   if (!bad && !positive && !checks.length) checks.push("Class-year requirements aren't stated");
-  return { state: bad ? "ineligible" : positive && !checks.length ? "eligible" : "uncertain", notes, checks };
+  return { state: bad ? "ineligible" : positive && !checks.length ? "eligible" : "uncertain", notes, checks, wait: bad && !never && waits.every(Boolean) ? Math.max(0, ...waits) : 0 };
 }
-export function gradRange(all: string): { from: string; to: string; label: string } | null {
+/** `soft` marks a date a posting would like rather than needs. */
+export function gradRange(all: string): { from: string; to: string; label: string; soft: boolean } | null {
   // What an earlier edition asked for isn't what this one asks for.
   const text = all.split(/(?<=[.;!?])\s+|\n+/).filter((x) => !/\b20\d\d (?:[\w-]+ ){0,2}edition\b|\blast year|\bprevious(?:ly)?\b/i.test(x)).join("\n").replace(new RegExp(`\\b((?:spring|summer|fall|winter|${NAMES})[a-z]*\\.? 20\\d\\d) graduat(?:ion|es?)\\b`, "gi"), "graduating $1");
   for (const m of text.matchAll(/\bgraduat(?:e(?! (?:program|school|student|degree|stud(?:y|ies)|level|roles?|jobs?|scheme|opportunit|recruit|assistant|mentor|engineer|analyst|hire|position|certificate|course|intern))|ing|ion)\b[^.;\n]{0,110}/gi)) {
@@ -187,7 +199,8 @@ export function gradRange(all: string): { from: string; to: string; label: strin
     const from = earlier ? "0000-00" : `${a[2]}-${pad(month(a[1], false))}`, to = later ? "9999-99" : `${b[2]}-${pad(month(b[1], true))}`;
     if (from > to) continue;
     const label = pts.length > 1 ? `${a[0].trim()} to ${b[0].trim()}` : `${a[0].trim()}${later ? " or later" : earlier ? " or earlier" : ""}`;
-    return { from, to, label };
+    const soft = /\b(?:prefer(?:red|ably|ence for|s)?|ideally)\s+(?:\w+\s+){0,2}$/i.test(text.slice(Math.max(0, m.index - 40), m.index)) || /^[^.;\n]{0,12}\b(?:is |are |strongly )*preferred\b/i.test(s.slice(b.index! + b[0].length));
+    return { from, to, label, soft };
   }
   return null;
 }

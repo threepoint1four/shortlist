@@ -74,13 +74,15 @@ export function Toasts() {
 }
 export interface Quick { audience: string; area: string }
 /** One-tap filters for the things you look for most. They combine, and the class-year pair is either-or. */
-export function QuickFilters({ value, onChange }: { value: Quick; onChange: (v: Quick) => void }) {
+export function QuickFilters({ value, onChange, children, years = true }: { value: Quick; onChange: (v: Quick) => void; children?: ReactNode; years?: boolean }) {
   const areas = value.area.split(",").filter(Boolean), chip = (on: boolean, label: string, click: () => void) => <button key={label} type="button" aria-pressed={on} onClick={click}>{label}</button>;
   return <div className="quick" role="group" aria-label="Quick filters">
-    {Object.entries(AUDIENCE_FILTERS).map(([k, f]) => chip(value.audience === k, f.label, () => onChange({ ...value, audience: value.audience === k ? "" : k })))}
+    {children}{years && Object.entries(AUDIENCE_FILTERS).map(([k, f]) => chip(value.audience === k, f.label, () => onChange({ ...value, audience: value.audience === k ? "" : k })))}
     {Object.entries(AREAS).map(([k, l]) => chip(areas.includes(k), l, () => onChange({ ...value, area: (areas.includes(k) ? areas.filter((a) => a !== k) : [...areas, k]).join(",") })))}
   </div>;
 }
+/** One more tap-to-filter button, with how many it would show. */
+export const Chip = ({ on, label, n, onClick }: { on: boolean; label: string; n?: number; onClick: () => void }) => <button type="button" aria-pressed={on} onClick={onClick}>{label}{!!n && <span className="n">{n.toLocaleString("en-US")}</span>}</button>;
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="empty"><h3>{title}</h3>{children && <div>{children}</div>}</div>;
 export const Loading = ({ rows = 5 }: { rows?: number }) => <div className="skeleton" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} style={{ width: `${88 - (i % 4) * 11}%` }} />)}</div>;
 export const Problem = ({ error, retry, stale }: { error: Error; retry: () => void; stale?: boolean }) => <div className="problem" role="alert"><span>{stale ? "Showing the last version loaded. " : ""}{error.message}</span><Button onClick={retry}>Try again</Button></div>;

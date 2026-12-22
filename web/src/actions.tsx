@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowRight, Bookmark, CalendarCheck, Check, ChevronDown, Circle, Clock, Ellipsis, ExternalLink, Pencil, Star, Trash2 } from "lucide-react";
+import { ArrowRight, Bell, Bookmark, CalendarCheck, Check, ChevronDown, Circle, Clock, Ellipsis, ExternalLink, Pencil, Star, Trash2 } from "lucide-react";
 import { GROUPS, STATUSES, moveChoices, statusesIn, type Group, type Mark, type OppItem, type OppType, type Status } from "../../shared/model.ts";
 import { addDays, formatDate, weekday } from "../../shared/dates.ts";
 import { act, api, closeItem, openItem, plural, toast, here } from "./lib.tsx";
@@ -20,11 +20,11 @@ let last = "";
 const hold = (id: string) => { if (here() !== "/discover") return; last = id; if (!held.includes(id)) setHeld([...held, id].slice(-200)); };
 export const useHeld = () => { useEffect(() => () => { held = []; }, []); return useSyncExternalStore((f) => { watching.add(f); return () => watching.delete(f); }, () => held); };
 /** Save, start, apply to, or put away a listing from Discover. */
-export const actOn = <T extends object>(id: string, action: string, extra: object = {}): Promise<T> => { if (["shortlist", "start", "applied"].includes(action)) hold(id); return api<T>(`/discover/${id}`, "POST", { action, ...extra }); };
-const MARKS = { applied: ["Applied", Check], started: ["Started", Pencil], saved: ["Saved", Bookmark] } as const;
-/** Green once you've applied, yellow while it's on your list. Opens the item. */
-export function MarkBox({ mark, id, row, title }: { mark: Mark; id: string; row: string; title: string }) {
-  const [label, Icon] = MARKS[mark], el = useRef<HTMLButtonElement>(null);
+export const actOn = <T extends object>(id: string, action: string, extra: object = {}): Promise<T> => { if (["shortlist", "start", "applied", "later"].includes(action)) hold(id); return api<T>(`/discover/${id}`, "POST", { action, ...extra }); };
+const MARKS = { applied: ["Applied", Check], started: ["Started", Pencil], saved: ["Saved", Bookmark], later: ["Reminder set", Bell], done: ["Finished", Check] } as const;
+/** Green once you've applied, yellow while it's on your list, plain once it's over. Opens the item. */
+export function MarkBox({ mark, id, row, title, text }: { mark: Mark; id: string; row: string; title: string; text?: string }) {
+  const [name, Icon] = MARKS[mark], label = text ?? name, el = useRef<HTMLButtonElement>(null);
   // The button you pressed is gone, so the keyboard picks up from the box that replaced it.
   useEffect(() => { if (last === row && document.activeElement === document.body) el.current?.focus({ preventScroll: true }); }, [mark, row]);
   return <button ref={el} type="button" className={`btn mark ${mark}`} aria-label={`${label}: ${title}. Open it`} title="Open it on your list" onClick={() => openItem(id)}><Icon size={15} fill={mark === "saved" ? "currentColor" : "none"} /><span>{label}</span></button>;

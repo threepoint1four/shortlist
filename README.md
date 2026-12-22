@@ -71,6 +71,12 @@ npm run background install
 
 **In Discover, green means applied and yellow means on your list.** Rows you act on stay where they are, marked, until you leave the page, so the list never closes or jumps. Next time you visit, they're gone from Discover. Click the box to open the item.
 
+**Searching Discover also searches your list.** Anything you saved, applied to, or finished with shows first under On your list, with its status and the date you applied.
+
+**Closing soon** shows listings with a deadline in the next three weeks. Most listings don't give one, so an empty result doesn't mean nothing is closing. **New since** shows what turned up after your last visit. Four hours away from Discover ends a visit.
+
+**Too early** holds good roles you can't apply to yet only because of your class year or graduation date, grouped by the summer you'd fit. Choose Remind me to put one on your list. It comes back on August 1 of the year before, and sooner if a posting you can apply to turns up. For the rest, a notice tells you when their year arrives. This all depends on the class year and graduation date in Settings, Profile. With a graduation date set, the app asks you each August to update your class year.
+
 **Start applying**, on Home, takes you through what's open one at a time: near deadlines from your list first, then the strongest new finds.
 
 **Deleted** keeps what you remove until you delete it forever. Until then, importing or checking for listings won't bring it back.
@@ -87,7 +93,7 @@ npm run background install
 
 **What comes first:** lists open with well-known names, startups, and programs made for first- and second-years. Business side roles such as sales and marketing, overseas programs, and things you've already applied to go lower. The one-tap filters above each list narrow it to underclassmen-only programs, anything first-years can apply to, startups, the Bay Area, or travel and housing help, and they combine.
 
-**What gets left out:** Discover opens on Best picks, at most three per company, with the same job shown once. It leaves out roles meant for PhD, master's, or high school students, other class years or graduation dates, other fields, other seasons, and other countries. Everything still shows them, each with the reason. The posting's own words decide who can apply, because the tags on job sites are often wrong. If a posting couldn't be read, it says so under Check first. If you haven't given a graduation date, your class year stands in for it. On your own list, weak items collect under Probably skip with a reason, and starring one keeps it. Nothing is deleted unless you do it.
+**What gets left out:** Discover opens on Best picks, at most three per company, with the same job shown once. It leaves out roles meant for PhD, master's, or high school students, other class years or graduation dates, other fields, other seasons, and other countries. Everything adds back other fields, seasons, and countries, each with the reason. Roles you're only too early for are in Too early. The posting's own words decide who can apply, because the tags on job sites are often wrong. If a posting couldn't be read, it says so under Check first. If you haven't given a graduation date, your class year stands in for it. On your own list, weak items collect under Probably skip with a reason, and starring one keeps it. Nothing is deleted unless you do it.
 
 **Black or white:** Settings, Appearance. It follows your device until you choose.
 
@@ -186,7 +192,7 @@ npm run test:e2e
 npm run test:pages
 ```
 
-The first runs 158 checks of the rules, ranking, imports, email matching, scheduling, security, and sync. Add `DB=browser` in front to run them on the browser version's database. The second drives the app in your installed Chrome against 530 made-up records, and the third does the same for the browser version. None of them touches your data, sends email, or calls outside services. Run `npm run build` before the second and `npm run build:pages` before the third.
+The first runs 202 checks of the rules, ranking, imports, email matching, scheduling, security, and sync. Add `DB=browser` in front to run them on the browser version's database. The second drives the app in your installed Chrome against 530 made-up records, and the third does the same for the browser version. None of them touches your data, sends email, or calls outside services. Run `npm run build` before the second and `npm run build:pages` before the third.
 
 [TESTING.md](TESTING.md) lists what was verified, and which connections haven't been tried with a real account.
 

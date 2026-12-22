@@ -48,7 +48,7 @@ export function toItem(o: Row, tasks: Row[], events: Row[], day: string, p: Prof
   return {
     id: o.id, title: o.title, organization: o.organization, category: o.category, type: o.type, status: o.status, group: groupOf(o.status),
     priority: o.priority, season: o.season, availability: o.availability, url: o.url, applyUrl: o.apply_url, eligibilityState: o.eligibility_state,
-    extraction: o.extraction, snoozedUntil: o.snoozed_until, archivedAt: o.archived_at, appliedOn: o.applied_on, tags: JSON.parse(o.tags),
+    extraction: o.extraction, snoozedUntil: o.snoozed_until, archivedAt: o.archived_at, appliedOn: o.applied_on, held: o.status === "watching" && o.availability === "upcoming" && live.some((e) => e.source === "later" && e.date > day), tags: JSON.parse(o.tags),
     next: c.next, nextDate: c.nextDate, progress: c.progress, score: c.score, merit, ...signals, location: o.location, compensation: o.compensation, weak, lane: laneOf(o, live, day, weak), actionable: c.actionable && !weak, updatedAt: o.updated_at,
   };
 }
@@ -76,7 +76,7 @@ export function signalSql(q: { audience?: string; area?: string }): string[] {
 export function refreshSignals(ctx: Ctx, id: string) {
   const { db } = ctx, o = one(db, "SELECT * FROM opportunities WHERE id=?", id);
   if (!o) return;
-  const from = one(db, "SELECT description, degrees FROM discoveries WHERE opportunity_id=? AND description<>'' LIMIT 1", id);
+  const from = one(db, "SELECT description, degrees FROM discoveries WHERE opportunity_id=? AND description<>'' ORDER BY first_seen_at DESC LIMIT 1", id);
   const text = [o.eligibility, o.summary, o.requirements, o.funding, from?.description].filter(Boolean).join(". "), g = signalsOf({ ...o, text } as any, today(ctx)), row: Row = { traits: JSON.stringify(g.traits), standing: g.standing };
   if (!isUserSet(ctx, id, "audience")) row.audience = g.audience;
   if ((from || o.eligibility) && !one(db, "SELECT 1 FROM field_meta WHERE opportunity_id=? AND field='eligibilityState'", id)) {
