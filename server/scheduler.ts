@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { iso, today, type Ctx } from "./context.ts";
 import { all, insert, newId, one, patch, run, type DB } from "./db.ts";
-import { getSettings } from "./settings.ts";
+import { getRaw, getSettings } from "./settings.ts";
 import { runDiscovery } from "./discovery.ts";
 import { runReminders } from "./notify.ts";
 import { digestSlot, nextDigest, sendDigest } from "./digest.ts";
@@ -97,8 +97,10 @@ export function runStatus(ctx: Ctx) {
   let next = now.set({ hour, minute, second: 0, millisecond: 0 });
   if (next <= now || one(db, "SELECT 1 FROM runs WHERE kind='discovery' AND slot=? AND status='done'", today(ctx))) next = next <= now ? next.plus({ days: 1 }) : next.plus({ days: next.toISODate() === today(ctx) ? 1 : 0 });
   const last = (k: string, ok = true) => one(db, `SELECT finished_at at, summary FROM runs WHERE kind=? ${ok ? "AND status='done'" : ""} ORDER BY started_at DESC LIMIT 1`, k) ?? null;
+  // The browser version reads a file of listings that was made earlier, so what counts is when they were gathered, not when this browser got to them.
+  const found = last("discovery"), made = getRaw<string>(db, "listings");
   return {
-    discovery: { last: last("discovery"), next: s.discoveryEnabled ? next.toUTC().toISO() : null, running: !!one(db, "SELECT 1 FROM runs WHERE kind='discovery' AND status='running' AND lease_until>?", iso(ctx)) },
+    discovery: { last: found && { ...found, at: made ?? found.at }, next: s.discoveryEnabled ? next.toUTC().toISO() : null, running: !!one(db, "SELECT 1 FROM runs WHERE kind='discovery' AND status='running' AND lease_until>?", iso(ctx)) },
     digest: { last: one(db, "SELECT updated_at at, status, week FROM digests ORDER BY updated_at DESC LIMIT 1") ?? null, next: s.digest.enabled ? nextDigest(ctx) : null },
     gmail: { last: last("gmail"), running: !!one(db, "SELECT 1 FROM runs WHERE kind='gmail' AND status='running' AND lease_until>?", iso(ctx)) },
     history: all(db, "SELECT kind, slot, status, attempts, started_at startedAt, finished_at finishedAt, summary, error FROM runs WHERE kind<>'reminders' ORDER BY started_at DESC LIMIT 30"),

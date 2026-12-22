@@ -63,6 +63,46 @@ test("a failing source leaves the others and the tracker working", async () => {
   expect((await runDiscovery(ctx)).added).toBe(0);
 });
 
+describe("sources that can't be read", () => {
+  const start = async () => {
+    const m = await setup(), url = (id: string) => `https://${id}.example.org/`, rest = ["c", "d", "e"].map((id) => src(m.ctx, id)), ids = ["a", "b", ...rest.map((s) => s.id)];
+    const works = (...on: string[]) => { for (const id of ids) if (on.includes(id)) m.pages.set(url(id), `<rss><channel><item><title>Summer 2027 machine learning internship ${id}</title><link>${url(id)}ml</link><description>Open to all undergraduates.</description></item></channel></rss>`); else m.pages.delete(url(id)); };
+    const told = async () => (await m.api.get("/api/notifications")).items.filter((n: any) => n.kind === "sync").map((n: any) => [n.title, n.body]);
+    const check = (at: string, only?: string) => { m.clock.now = new Date(at); return runDiscovery(m.ctx, only); };
+    return { ...m, ids, works, told, check };
+  };
+  test("several on one morning are one notice, not one each", async () => {
+    const { works, told, check } = await start(); works("a");
+    const r = await check("2027-01-12T12:00:00Z");
+    expect(await told()).toEqual([["4 sources couldn't be checked", "b, c, d and 1 more. Your saved items aren't affected. They will be tried again tomorrow."]]);
+    expect(r.text).toMatch(/Couldn't check b, c, d and 1 more$/);
+  });
+  test("being offline is one notice, and it goes away once a later try works", async () => {
+    const { api, ids, works, told, check } = await start(); works();
+    await check("2027-01-12T12:00:00Z");
+    expect(await told()).toEqual([["New listings couldn't be checked", "Nothing could be reached, so the internet may have been out. Your saved items aren't affected. It will be tried again."]]);
+    await check("2027-01-12T12:20:00Z"); expect(await told()).toHaveLength(1);
+    works(...ids); await check("2027-01-12T13:10:00Z"); expect(await told()).toEqual([]);
+    // What it found is still there to read, however many times the sources are checked.
+    const others = async () => (await api.get("/api/notifications")).items.map((n: any) => n.kind); expect(await others()).toEqual(["matches"]); await check("2027-01-12T18:00:00Z"); expect(await others()).toEqual(["matches"]);
+  });
+  test("a source that keeps failing doesn't pile up, and working again clears it", async () => {
+    const { works, told, check } = await start(), one = [["b couldn't be checked", "Your saved items aren't affected. It will be tried again tomorrow."]];
+    works("a", "c", "d", "e"); await check("2027-01-12T12:00:00Z"); expect(await told()).toEqual(one);
+    await check("2027-01-13T12:00:00Z"); expect(await told()).toEqual(one);
+    works("a", "b", "c", "d", "e"); await check("2027-01-14T12:00:00Z"); expect(await told()).toEqual([]);
+  });
+  test("checking one source again says nothing about the others", async () => {
+    const { works, told, check } = await start(); works("a", "d", "e"); await check("2027-01-12T12:00:00Z"); expect((await told()).map((n: any) => n[0]).sort()).toEqual(["b couldn't be checked", "c couldn't be checked"]);
+    works("a", "b", "d", "e"); await check("2027-01-12T12:05:00Z", "b"); expect((await told()).map((n: any) => n[0])).toEqual(["c couldn't be checked"]);
+  });
+  test("one you dismissed doesn't come back the same day", async () => {
+    const { api, works, told, check } = await start(); works("a"); await check("2027-01-12T12:00:00Z");
+    const [n] = (await api.get("/api/notifications")).items.filter((n: any) => n.kind === "sync"); await api.post("/api/notifications", { ids: [n.id], action: "dismiss" }); expect(await told()).toEqual([]);
+    await check("2027-01-12T18:00:00Z"); expect(await told()).toEqual([]);
+  });
+});
+
 test("recommendations leave out mismatches and label unknowns", async () => {
   const { ctx, a } = await setup();
   ingest(ctx, a, [
@@ -104,6 +144,7 @@ describe("reading text", () => {
     expect(parseDate("January 15")).toMatchObject({ date: null, ambiguous: "No year given" });
     expect(parseDate("3/4/2027")).toMatchObject({ date: "2027-03-04", ambiguous: "Read as month/day" });
     expect(parseDate("February 2027")).toMatchObject({ date: "2027-02-01", precision: "month" });
+    expect(parseDate("2027-02")).toMatchObject({ date: "2027-02-01", precision: "month" }); expect(parseDate("2026-27")).toBeNull(); expect(parseDate("Requisition 2027-02 in Boston")).toBeNull();
     expect(parseDate("Feb 30, 2027")).toBeNull();
     expect(findDates("Applications open on December 1, 2026. The deadline is February 1, 2027.").dates.map((d) => [d.type, d.date])).toEqual([["deadline", "2027-02-01"], ["opening", "2026-12-01"]]);
   });

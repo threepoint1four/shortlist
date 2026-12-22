@@ -154,6 +154,19 @@ async function main() {
     await load(); await p.getByRole("button", { name: /^Import \d+ items/ }).click(); await p.getByRole("heading", { name: "Import finished" }).waitFor(); check((await get("/opportunities")).total === total + 3, "the second import added copies");
   });
 
+  await step("5c. An application that went quiet asks for a follow-up, and saying you did it settles it", async () => {
+    const ago = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10), { id } = await api("/quick-add", { text: "Quiet Reef Intern at Saltmarsh" }); await api("/bulk", { ids: [id], action: "status", status: "applied", appliedOn: ago(30) }); await go(`/applications?open=${id}`);
+    const box = detail.locator(".next-box"); await box.getByText("Follow up with Saltmarsh").waitFor(); await box.getByText("No reply since you applied on ").waitFor(); await shot(p, "nudge"); await box.getByRole("button", { name: "I followed up" }).click(); await toast("Followed up"); await detail.locator(".dates .done", { hasText: "Follow up" }).waitFor();
+    check(!(await get(`/opportunities/${id}`)).next.nudge, "it still asks"); await p.keyboard.press("Escape"); const mine = (await get("/home")).nextUp.filter((i: any) => i.next.nudge).length; check(mine >= 1 && mine <= 3, `Home shows ${mine} nudges`); return `${mine} on Home`;
+  });
+  await step("5d. A date with a time goes to your calendar as a file, once for each date", async () => {
+    const { id } = (await find("lakemont discrete")).groups.flatMap((g) => g.items).find((i) => i.group === "preparing"), on = (await get(`/opportunities/${id}`)).events.find((e: any) => e.type === "deadline"); await go("/calendar"); await p.getByRole("button", { name: "Agenda" }).click();
+    const line = p.locator(".agenda-days li", { hasText: "Discrete Mathematics REU" }).filter({ hasText: "Deadline, 5 pm" }), save = async (click: () => Promise<unknown>) => { const [d] = await Promise.all([p.waitForEvent("download"), click()]); check(/^shortlist-calendar-[\d-]+\.ics$/.test(d.suggestedFilename()), d.suggestedFilename()); return readFileSync((await d.path())!, "utf8").replace(/\r\n /g, ""); };
+    await line.getByRole("button", { name: /^Add to your calendar/ }).click(); await p.getByText("Which calendar do you use?").waitFor(); await shot(p, "calendar"); const one = await save(() => p.getByRole("button", { name: "Apple Calendar" }).click()), zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    for (const x of [`DTSTART;TZID=${zone}:${on.date.replace(/-/g, "")}T170000\r\n`, "SUMMARY:Deadline: Discrete Mathematics REU\\, Lakemont College\r\n", "TRIGGER:-P1D\r\n"]) check(one.includes(x), `the file has no ${x.trim()}`); check(one.split("BEGIN:VEVENT").length === 2, "more than one date");
+    const all = await save(() => p.getByRole("button", { name: "Add every date to your calendar" }).click()), ids = [...all.matchAll(/^UID:(.*)$/gm)].map((m) => m[1]); check(ids.length > 20 && new Set(ids).size === ids.length, `${ids.length} dates, ${new Set(ids).size} different`); return `${ids.length} dates`;
+  });
+
   await step("6. A lost server shows a clear message, keeps the page, and recovers", async () => {
     await go("/opportunities"); await desktop.route("**/api/bulk", (r) => r.abort()); await p.locator(".row").first().getByRole("button", { name: /^Delete / }).click(); await p.locator(".toast.error", { hasText: "isn't answering" }).waitFor(); check((await p.locator(".row").count()) > 5, "the list disappeared"); await desktop.unroute("**/api/bulk");
   });
@@ -204,7 +217,9 @@ function inspect(phone: boolean): string[] {
   for (let t = walk.nextNode(); t; t = walk.nextNode()) { const e = t.parentElement!; if (!t.textContent!.trim() || !seen(e) || e.closest("[disabled],.settled,.done,.sr,option,script,style,.other")) continue; const s = getComputedStyle(e), bg = back(e), fg = mix(rgba(s.color), bg), a = lum(fg), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), big = parseFloat(s.fontSize) >= 24 || (parseFloat(s.fontSize) >= 18.6 && +s.fontWeight >= 700); if (ratio < (big ? 3 : 4.5)) found.add(`low contrast ${ratio.toFixed(1)} on ${e.tagName.toLowerCase()}.${e.className || e.parentElement!.className} "${t.textContent!.trim().slice(0, 24)}"`); }
   out.push(...[...found].slice(0, 6));
   for (const e of document.querySelectorAll<HTMLElement>("button,a[href],input,select,textarea")) { if (!seen(e)) continue; const name = e.getAttribute("aria-label") || (e as HTMLInputElement).labels?.length || e.textContent!.trim() || e.title; if (!name) out.push(`unnamed ${e.tagName.toLowerCase()}.${e.className}`); }
-  if (phone) for (const e of document.querySelectorAll<HTMLElement>("main .btn,main .icon-btn,.sidebar li a,.detail .icon-btn,.dialog .btn")) { const r = e.getBoundingClientRect(); if (seen(e) && (r.height < 32 || r.width < 32)) out.push(`small target ${Math.round(r.width)}x${Math.round(r.height)} ${e.className} "${(e.getAttribute("aria-label") || e.textContent!).slice(0, 20)}"`); }
+  // A button can be drawn small and still take taps from around it, so this looks at where 32 by 32 pixels of taps really land.
+  const roomy = (e: HTMLElement) => { const y = scrollY; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(), x = r.left + r.width / 2, m = r.top + r.height / 2, all = [-15.5, 0, 15.5].flatMap((dx) => [-15.5, 0, 15.5].map((dy) => document.elementFromPoint(x + dx, m + dy))).every((t) => !!t && e.contains(t)); scrollTo(0, y); return all; };
+  if (phone) for (const e of document.querySelectorAll<HTMLElement>("main .btn,main .icon-btn,.sidebar li a,.detail .icon-btn,.dialog .btn")) { const r = e.getBoundingClientRect(); if (seen(e) && (r.height < 32 || r.width < 32) && !roomy(e)) out.push(`small target ${Math.round(r.width)}x${Math.round(r.height)} ${e.className} "${(e.getAttribute("aria-label") || e.textContent!).slice(0, 20)}"`); }
   return out;
 }
 

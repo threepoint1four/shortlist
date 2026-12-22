@@ -19,6 +19,8 @@ export function parseDate(text: string): ParsedDate | null {
   if (m) return named(m[0], m[2]!, m[1]!, m[3]);
   m = t.match(new RegExp(`\\b${M}\\s*,?\\s+(20\\d\\d)\\b`, "i"));
   if (m) return { date: `${m[2]}-${pad(MONTH[m[1]!.slice(0, 3).toLowerCase()]!)}-01`, precision: "month", ambiguous: null, raw: m[0] };
+  m = t.match(/^(20\d\d)-(0[1-9]|1[0-2])$/); // how the export writes a month
+  if (m) return { date: `${t}-01`, precision: "month", ambiguous: null, raw: t };
   m = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/);
   if (m) {
     const [a, b] = [+m[1]!, +m[2]!];

@@ -1,5 +1,5 @@
 import { CATEGORIES, STATUSES, type Category, type Mark, type Match, type Mine, type Profile, type Status } from "../shared/model.ts";
-import { addDays, daysBetween, isDate } from "../shared/dates.ts";
+import { addDays, daysBetween, isDate, lastDay } from "../shared/dates.ts";
 import { iso, today, type Ctx } from "./context.ts";
 import { all, insert, newId, one, patch, run, type Row } from "./db.ts";
 import { ADAPTERS, type RawItem, type SourceResult } from "./sources/index.ts";
@@ -11,7 +11,7 @@ import { factsFromAts, factsFromHtml, addAi, type Facts, payIn } from "./extract
 import { UserError, getRaw, getSettings, setRaw } from "./settings.ts";
 import { helpText, isAbroad, quality, signalsOf, type Signals, SIDE_ROLE, outOfReach, payScore } from "./signals.ts";
 import { createOpp, isUserSet, refreshAll, refreshSignals, signalSql, loadItems, log, saveEvent, setMeta, setStatus, withUndo } from "./opps.ts";
-import { notify } from "./notify.ts";
+import { few, notify, sourcesDown } from "./notify.ts";
 import { fromHtml } from "./html.ts";
 import { isSubmitted } from "./rank.ts";
 
@@ -132,8 +132,8 @@ export async function runDiscovery(ctx: Ctx, onlySource?: string): Promise<{ add
   // Read the count back rather than trusting the running total: later sources can merge into earlier finds.
   const strong = added ? all(db, "SELECT id FROM discoveries WHERE state='new' AND first_seen_at>=? AND score>=30", new Date(ctx.now().getTime() - 6 * 36e5).toISOString()).length : 0;
   if (strong) notify(ctx, { key: `matches:${today(ctx)}`, kind: "matches", title: `${strong} new ${strong === 1 ? "match" : "matches"} to look through`, link: "/discover" });
-  for (const label of failed) notify(ctx, { key: `source:${label}:${today(ctx)}`, kind: "sync", title: `${label} couldn't be checked`, body: "Your saved items aren't affected. It will be tried again tomorrow.", link: "/settings/sources" });
-  return { added, checked, failed, text: `Checked ${checked.toLocaleString("en-US")} listings, found ${added} new${failed.length ? `. Couldn't check ${failed.join(", ")}` : ""}` };
+  sourcesDown(ctx, failed, sources.length, onlySource && sources[0]?.label);
+  return { added, checked, failed, text: `Checked ${checked.toLocaleString("en-US")} listings, found ${added} new${failed.length ? `. Couldn't check ${few(failed)}` : ""}` };
 }
 
 /** Merges a source's listings into discoveries. Nothing here touches your saved library except to notice a match. */
@@ -465,17 +465,16 @@ export function worthApplying(ctx: Ctx, limit = 5, queue = false): Match[] {
   const lib = loadItems(ctx, "archived_at IS NULL AND status IN ('saved','watching','interested','planning') AND eligibility_state<>'ineligible' AND availability<>'closed' AND (snoozed_until IS NULL OR snoozed_until<=?)", [day]);
   for (const i of lib) {
     if (i.type === "outreach" || i.lane !== "apply" || seasonPast(i.season, day)) continue;
-    const dl = i.nextDate?.type === "deadline" ? i.nextDate : null;
-    const deadline = dl ? { date: dl.date, confirmed: dl.confirmed } : null;
-    const passed = one(db, "SELECT 1 FROM events WHERE opportunity_id=? AND type='deadline' AND done_at IS NULL AND date<? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.opportunity_id=events.opportunity_id AND e.type='deadline' AND e.date>=?)", i.id, day, day);
+    const set = all(db, "SELECT date, precision, confirmed FROM events WHERE opportunity_id=? AND type='deadline' AND done_at IS NULL ORDER BY date", i.id), due = set.find((e) => lastDay(e.date, e.precision) >= day), ends = due ? lastDay(due.date, due.precision) : null;
+    const deadline: Match["deadline"] = due ? { date: due.date, confirmed: !!due.confirmed, ...(due.precision === "month" && { precision: "month" }) } : null;
     const opens = one(db, "SELECT 1 FROM events WHERE opportunity_id=? AND type='opening' AND done_at IS NULL AND date>?", i.id, day);
-    if (passed || opens) continue;
-    const { score, hits } = fit({ title: i.title, organization: i.organization, category: i.category, season: i.season, location: "", description: "", eligibility: i.eligibilityState, deadline: deadline?.date ?? null, availability: i.availability, postedAt: null, compensation: "", audience: i.audience, traits: i.traits, standing: i.standing as 0 }, p, day);
+    if ((set.length && !due) || opens) continue;
+    const { score, hits } = fit({ title: i.title, organization: i.organization, category: i.category, season: i.season, location: "", description: "", eligibility: i.eligibilityState, deadline: ends, availability: i.availability, postedAt: null, compensation: "", audience: i.audience, traits: i.traits, standing: i.standing as 0 }, p, day);
     const s = score + (i.priority === "starred" ? 22 : i.priority === "low" ? -20 : 0) + (i.status === "saved" ? 2 : 8);
     if (s < 20 && !queue) continue;
-    const checks = [...(i.eligibilityState === "eligible" ? [] : ["Eligibility isn't confirmed"]), ...(deadline?.confirmed || i.availability === "rolling" ? [] : [deadline ? "Deadline isn't confirmed" : "No deadline recorded"])];
+    const checks = [...(i.eligibilityState === "eligible" ? [] : ["Eligibility isn't confirmed"]), ...(deadline?.precision ? ["Only the month of the deadline is known"] : deadline?.confirmed || i.availability === "rolling" ? [] : [deadline ? "Deadline isn't confirmed" : "No deadline recorded"])];
     const x = explain({ category: i.category, title: i.title, description: "", postedAt: null, availability: i.availability, deadline, notes: [i.priority === "starred" ? "You starred this" : "Already on your list"], checks, hits, season: i.season, audience: i.audience, traits: i.traits, standing: i.standing as 0 }, p, day);
-    const soon = deadline ? daysBetween(day, deadline.date) : 99;
+    const soon = ends ? daysBetween(day, ends) : 99;
     out.push({ s: s + (queue && soon <= 21 ? 120 - soon : 0), m: { id: i.id, from: "library", opportunityId: i.id, title: i.title, organization: i.organization, category: i.category, season: i.season, url: i.applyUrl ?? i.url ?? "", location: i.location, compensation: i.compensation, state: checks.length ? "check_first" : "confirmed", eligibility: i.eligibilityState, deadline, availability: i.availability, reason: x.reason, step: checks.length ? "Check the details, then start." : "Start the application.", checks, source: "Your library", audience: i.audience, traits: i.traits, evidenceUrl: i.url ?? "", checkedAt: i.updatedAt, postedAt: null } });
   }
   const orgs = new Set<string>(), cats = new Map<string, number>(), picked: Match[] = [], ranked = out.sort((a, b) => b.s - a.s);

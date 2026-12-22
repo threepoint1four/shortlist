@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowRight, Bell, Bookmark, CalendarCheck, Check, ChevronDown, Circle, Clock, Ellipsis, ExternalLink, Pencil, Star, Trash2 } from "lucide-react";
+import { ArrowRight, Bell, BellOff, Bookmark, CalendarCheck, Check, ChevronDown, Circle, Clock, Ellipsis, ExternalLink, Pencil, Star, Trash2 } from "lucide-react";
 import { GROUPS, STATUSES, moveChoices, statusesIn, type Group, type Mark, type OppItem, type OppType, type Status } from "../../shared/model.ts";
 import { addDays, formatDate, weekday } from "../../shared/dates.ts";
-import { act, api, closeItem, openItem, plural, toast, here } from "./lib.tsx";
-import { Button, Dialog, IconButton, MenuItem, Popover, StageMark } from "./ui.tsx";
+import { WEB, act, ago, api, closeItem, openItem, plural, toast, here } from "./lib.tsx";
+import { Button, Dialog, IconButton, MenuItem, Popover, StageMark, When } from "./ui.tsx";
 
 export type Movable = Pick<OppItem, "id" | "title" | "type" | "status">;
 /** Anything you can apply to or delete: something on your list, or a listing in Discover. */
@@ -11,6 +11,12 @@ export interface Target { id: string; title: string; organization?: string; type
 export const UNSENT: Group[] = ["saved", "shortlisted", "preparing"];
 const short = (t: string) => (t.length > 46 ? `${t.slice(0, 44).trim()}…` : t), named = (l: Target[]) => (l.length === 1 ? short(l[0]!.title) : plural(l.length, "item"));
 let today = "";
+
+/** On your computer this reads every source again. The website can only ask for GitHub's newest file, so it says how old that is. */
+export async function checkNow() {
+  const r = await act(api<{ newer?: boolean; at?: string }>("/run/discovery", "POST", {}), WEB ? null : "Checking sources. This can take a minute");
+  if (WEB && r) toast({ text: r.newer ? "New listings are in" : `You have the latest, from ${ago(r.at)}. New ones come every morning` });
+}
 
 // ---------- Discover rows you've acted on ----------
 // They keep their place, marked, until you leave the page. The server is told which ones before anything changes, so a row never blinks out.
@@ -108,10 +114,13 @@ export function SnoozeMenu({ today, onPick, button }: { today: string; onPick: (
   const monday = addDays(today, ((8 - weekday(today)) % 7) || 7);
   return <Popover label="Snooze until" button={button ?? ((p) => <IconButton label="Snooze" {...p}><Clock size={16} /></IconButton>)}>{(close) => <>
     {([["Tomorrow", addDays(today, 1)], ["Next Monday", monday], ["In two weeks", addDays(today, 14)], ["In a month", addDays(today, 30)]] as const).map(([l, d]) => <MenuItem key={l} onClick={() => { close(); onPick(d); }}>{l}<small>{formatDate(d, today)}</small></MenuItem>)}
-    <label className="menu-date">Pick a date<input type="date" min={addDays(today, 1)} onChange={(e) => { if (e.target.value > today) { close(); onPick(e.target.value); } }} /></label></>}</Popover>;
+    <label className="menu-date">Pick a date<When type="date" label="Pick a date" hint="Date" min={addDays(today, 1)} onChange={(e) => { if (e.target.value > today) { close(); onPick(e.target.value); } }} /></label></>}</Popover>;
 }
 export const snooze = (i: { id: string; title: string }, until: string, today: string) => act(api("/bulk", "POST", { ids: [i.id], action: "snooze", until }), `Snoozed until ${formatDate(until, today)}`);
 export const star = (i: { id: string; priority: string }) => act(api("/bulk", "POST", { ids: [i.id], action: "priority", priority: i.priority === "starred" ? "normal" : "starred" }), i.priority === "starred" ? "Star removed" : "Starred");
+
+/** Answers a nudge to follow up. */
+export const followUp = (i: { id: string }, action: "done" | "later" | "never") => act(api(`/opportunities/${i.id}/nudge`, "POST", { action }), { done: "Followed up", later: `Reminder set for ${formatDate(addDays(today, 7), today)}`, never: "No follow-up needed" }[action]);
 
 /** What came of an application you already sent. */
 export function Outcome({ item, kind = "quiet" }: { item: Movable; kind?: "quiet" | "plain" }) {
@@ -129,10 +138,11 @@ export function RowActions({ item, today, weak }: { item: OppItem; today: string
     {!unsent && item.group !== "closed" && <Outcome item={item} />}
     <IconButton label={`Delete ${item.title}`} title="Delete" onClick={() => remove([item])}><Trash2 size={16} /></IconButton>
     <Popover label={`More for ${item.title}`} button={(p) => <IconButton label={`More for ${item.title}`} {...p} title="More"><Ellipsis size={16} /></IconButton>}>{(close) => <>
+      {item.next.nudge && ([["done", "I followed up", Check], ["later", "Remind me in a week", Clock], ["never", "No follow-up needed", BellOff]] as const).map(([k, l, Icon]) => <MenuItem key={k} icon={<Icon size={15} />} onClick={() => { close(); void followUp(item, k); }}>{l}</MenuItem>)}
       <MenuItem icon={<Star size={15} fill={item.priority === "starred" ? "currentColor" : "none"} />} onClick={() => { close(); void star(item); }}>{item.priority === "starred" ? "Remove star" : "Star"}</MenuItem>
       {["saved", "shortlisted"].includes(item.group) && <MenuItem icon={<Pencil size={15} />} onClick={() => { close(); void stage(item.type === "outreach" ? "drafting" : "applying"); }}>I've started it</MenuItem>}
       {unsent && <MenuItem icon={<CalendarCheck size={15} />} onClick={() => { close(); requestApplied([item]); }}>Applied on another day…</MenuItem>}
       <MenuItem icon={<ArrowRight size={15} />} onClick={() => { close(); requestMove([item]); }}>Move to…</MenuItem>
-      <MenuItem icon={<Clock size={15} />} onClick={() => { close(); void snooze(item, addDays(today, 7), today); }}>Snooze a week</MenuItem></>}</Popover>
+      {!item.next.nudge && <MenuItem icon={<Clock size={15} />} onClick={() => { close(); void snooze(item, addDays(today, 7), today); }}>Snooze a week</MenuItem>}</>}</Popover>
   </div>;
 }

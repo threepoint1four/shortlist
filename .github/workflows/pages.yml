@@ -4,20 +4,56 @@ name: Publish
 on:
   push:
     branches: [main]
+  # GitHub starts these late and skips some when it's busy, so there are several tries. The first to arrive does the day's work, and
+  # the rest see that and stop. None are on the hour, which is the busiest moment. The first two are before 7 a.m. Eastern.
   schedule:
-    - cron: "17 10 * * *" # before 7 a.m. Eastern, winter and summer
+    - cron: "17 10 * * *"
+    - cron: "43 11 * * *"
+    - cron: "29 13 * * *"
+    - cron: "11 16 * * *"
+    - cron: "37 19 * * *"
   workflow_dispatch:
+    inputs:
+      listings:
+        description: Only refresh the listings
+        type: choice
+        options: ["no", "yes", "if today's are missing"]
 
 permissions:
   contents: read
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  queue: max # by default a waiting run is cancelled when another joins, which could drop a change
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      build: ${{ steps.plan.outputs.build }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - id: pages
+        uses: actions/configure-pages@v6
+      - id: plan
+        run: node scripts/plan.ts
+        env:
+          EVENT: ${{ github.event_name }}
+          LISTINGS: ${{ inputs.listings }}
+          SHA: ${{ github.sha }}
+          SITE: ${{ steps.pages.outputs.base_url }}
+
   test:
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: needs.plan.outputs.tests == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -33,7 +69,8 @@ jobs:
       - run: npm run test:pages
 
   safari: # the engine behind Safari, which can't be tested on Linux
-    if: github.event_name != 'schedule'
+    needs: plan
+    if: needs.plan.outputs.tests == 'true'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -50,6 +87,8 @@ jobs:
         with: { name: safari-screens, path: shots, retention-days: 3 }
 
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -58,16 +97,21 @@ jobs:
       actions: write # only for the last step
     steps:
       - uses: actions/checkout@v7
+        with: { ref: "${{ needs.plan.outputs.commit }}" }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - id: pages
         uses: actions/configure-pages@v6
       - run: npm run build:pages
-        env: { PAGES_BASE: "${{ steps.pages.outputs.base_path }}/" }
+        env:
+          PAGES_BASE: ${{ steps.pages.outputs.base_path }}/
+          COMMIT: ${{ needs.plan.outputs.commit }}
       - name: Collect today's listings
         run: node scripts/collect.ts dist-pages/listings "$SITE/listings/listings.json"
-        env: { SITE: "${{ steps.pages.outputs.base_url }}" }
+        env:
+          SITE: ${{ steps.pages.outputs.base_url }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
       - uses: actions/upload-pages-artifact@v5
         with: { path: dist-pages }
       - name: Stay scheduled # GitHub pauses daily runs after 60 days without a code change
@@ -78,7 +122,7 @@ jobs:
 
   publish:
     needs: [test, safari, build]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

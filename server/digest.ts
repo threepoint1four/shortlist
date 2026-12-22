@@ -19,7 +19,7 @@ export function buildDigest(ctx: Ctx): Omit<Message, "to"> & { empty: boolean } 
   const pending = one(ctx.db, "SELECT COUNT(*) n FROM suggestions WHERE state='pending'")!.n as number;
   type Line = { title: string; sub: string; url: string };
   const sections: { h: string; lines: Line[] }[] = [
-    { h: "Do this week", lines: actions.map((a) => ({ title: a.next.text, sub: `${a.title}${a.nextDate ? `, ${eventLabel(a.nextDate.type).toLowerCase()} ${relativeDate(a.nextDate.date, day, a.nextDate.precision)}` : ""}`, url: `${base}/opportunities/${a.id}` })) },
+    { h: "Do this week", lines: actions.map((a) => ({ title: a.next.text, sub: a.next.nudge ? `${a.title}. ${a.next.nudge.why}` : `${a.title}${a.nextDate ? `, ${eventLabel(a.nextDate.type).toLowerCase()} ${relativeDate(a.nextDate.date, day, a.nextDate.precision)}` : ""}`, url: `${base}/opportunities/${a.id}` })) },
     { h: "Worth a look", lines: matches.map((m) => ({ title: `${m.title}, ${m.organization}`, sub: `${m.state === "check_first" ? "Check first. " : ""}${m.reason}`, url: `${base}/discover?id=${m.id}` })) },
     { h: "Coming up", lines: dates.map((d) => ({ title: `${formatDate(d.date, day)}: ${d.title}`, sub: `${eventLabel(d.type)}${d.confirmed ? "" : ", not confirmed"}`, url: `${base}/opportunities/${d.opportunityId}` })) },
     { h: "Waiting for your review", lines: pending ? [{ title: `${pending} email ${pending === 1 ? "update" : "updates"} to confirm`, sub: "Nothing changes until you do.", url: `${base}/updates` }] : [] },

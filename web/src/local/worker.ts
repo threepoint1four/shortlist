@@ -81,7 +81,7 @@ async function lead() {
   app.post("/api/sync/now", async (c) => { await exchange(); return c.json({ ok: true }); });
   app.delete("/api/sync", (c) => { cloud.disconnect(db); return c.json({ ok: true }); });
   app.post("/api/restore", async (c) => { const f = (await c.req.parseBody()).file; if (!(f instanceof File)) throw new UserError("Choose the file you exported."); let d; try { d = JSON.parse(await f.text()); } catch { throw new UserError("That file couldn't be read. Export it again and try once more."); } const r = cloud.restore(db, d); rescore(ctx); return c.json(r); });
-  app.post("/api/run/discovery", async (c) => { await files.newest(true); await files.load(); const r = await runNow(ctx, "discovery"); setRaw(db, "listings", (await files.newest()).builtAt); files.drop(); return c.json({ started: true, result: r }); });
+  app.post("/api/run/discovery", async (c) => { const had = getRaw(db, "listings"), at = (await files.newest(true)).builtAt; await files.load(); const r = await runNow(ctx, "discovery"); if (r?.status === "done") setRaw(db, "listings", at); files.drop(); return c.json({ started: true, result: r, at, newer: at !== had }); });
   app.get("/api/listings", (c) => c.json({ builtAt: getRaw(db, "listings") }));
   app.post("/api/delete-everything", (c) => { eraseAll(db); claim(); catchUp(ctx); setRaw(db, "listings", null); setTimeout(refresh); return c.json({ ok: true }); });
   dataRoutes(app, ctx);
@@ -128,6 +128,8 @@ async function reply(a: Ask) {
   if (a.from === me) page({ answer }); else say({ kind: "answer", answer });
 }
 const forward = (a: Ask) => { sentAway.set(a.id, a); say({ kind: "ask", ask: a }); setTimeout(() => { if (sentAway.delete(a.id)) page({ answer: { id: a.id, to: me, status: 503, type: "application/json", text: JSON.stringify({ error: "Shortlist is open in another tab that isn't answering. Close that tab, then reload this one." }) } }); }, 25_000); };
+/** A tab left open since before an update holds the list with its old version, and can't do what's new in this one. */
+const fromAnother = (a: Answer): Answer => (a.status === 404 && a.text === JSON.stringify({ error: "Not found." }) ? { ...a, text: JSON.stringify({ error: "An older version of Shortlist is still open in another tab. Close that tab, then try again." }) } : a);
 let follower = false;
 self.onmessage = (e: MessageEvent) => {
   const m = e.data as { ask?: Omit<Ask, "from">; visible?: boolean };
@@ -139,7 +141,7 @@ self.onmessage = (e: MessageEvent) => {
 bus.onmessage = (e: MessageEvent<Note>) => {
   const n = e.data;
   if (n.kind === "ask" && handle) void reply(n.ask);
-  else if (n.kind === "answer" && n.answer.to === me) { if (sentAway.delete(n.answer.id)) page({ answer: n.answer }); }
+  else if (n.kind === "answer" && n.answer.to === me) { if (sentAway.delete(n.answer.id)) page({ answer: fromAnother(n.answer) }); }
   else if (n.kind === "changed") page({ changed: true });
   else if (n.kind === "seen") seen();
   else if (n.kind === "leader" && !handle) for (const a of sentAway.values()) if (a.method === "GET") say({ kind: "ask", ask: a }); // the tab that held these has closed

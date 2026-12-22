@@ -1,10 +1,9 @@
-import { STATUSES, groupOf, type EventType, type NextAction, type NextDate, type OppItem, type Status } from "../shared/model.ts";
-import { daysBetween } from "../shared/dates.ts";
+import { STATUSES, eventMatters, groupOf, type EventType, type NextAction, type NextDate, type OppItem, type Status } from "../shared/model.ts";
+import { daysBetween, lastDay } from "../shared/dates.ts";
 import type { Row } from "./db.ts";
+import type { Quiet } from "./quiet.ts";
 
-const PREP_ONLY: EventType[] = ["opening", "deadline", "target"]; // stop mattering once you submit
 export const isSubmitted = (s: Status) => ["waiting", "next", "closed"].includes(groupOf(s));
-export const eventMatters = (type: EventType, status: Status) => groupOf(status) !== "closed" && !(isSubmitted(status) && PREP_ONLY.includes(type));
 
 const FALLBACK: Partial<Record<Status, string>> = {
   applying: "Finish and submit it", applied: "Wait for a reply", awaiting: "Wait for the decision",
@@ -16,7 +15,7 @@ const notStarted = (o: Row) => (o.availability === "upcoming" ? "Wait for it to 
 
 export interface Computed { next: NextAction; nextDate: NextDate | null; progress: { done: number; total: number }; score: number; actionable: boolean }
 
-export function compute(o: Row, tasks: Row[], events: Row[], today: string): Computed {
+export function compute(o: Row, tasks: Row[], events: Row[], today: string, quiet: Quiet | null = null): Computed {
   const status = o.status as Status, group = groupOf(status), who = o.professor || o.organization;
   const open = tasks.filter((t) => !t.done_at && !(t.snoozed_until && t.snoozed_until > today));
   // A day you picked for yourself gives way to a later one, such as the next month's application window.
@@ -34,6 +33,8 @@ export function compute(o: Row, tasks: Row[], events: Row[], today: string): Com
   const pick = cands.find((c) => daysBetween(today, c.date) >= -21) ?? cands.at(-1) ?? null;
   const nextDate: NextDate | null = pick && { date: pick.date, time: pick.time, type: pick.type, precision: pick.precision, confirmed: pick.confirmed, overdue: pick.precision !== "month" && pick.date < today };
 
+  // The deadline still ahead, whatever else comes before it.
+  const due = live.filter((e) => e.type === "deadline" && lastDay(e.date, e.precision) >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
   const rank = (t: Row) => (t.due ?? "9999") + (t.depends_on_other ? "0" : "1");
   const task = [...open].sort((a, b) => rank(a).localeCompare(rank(b)))[0];
   const follow = live.find((e) => e.type === "follow_up" && e.date <= today);
@@ -47,12 +48,13 @@ export function compute(o: Row, tasks: Row[], events: Row[], today: string): Com
     next = { text: round.type === "assessment" ? "Complete the assessment" : `Prepare for the ${round.type}`, taskId: null, eventId: round.id };
   else if (goal && !(task?.due && task.due <= goal.date)) next = { text: goal.note.replace(/^suggested date to (\w)/i, (_: string, c: string) => c.toUpperCase()), taskId: null, eventId: goal.id };
   else if (task) next = { text: task.title, taskId: task.id, eventId: null };
+  else if (quiet) next = { text: `Follow up with ${who || "them"}`, taskId: null, eventId: null, nudge: { why: quiet.why, since: quiet.since } };
   else {
     const opening = live.find((e) => e.type === "opening" && e.date <= today);
     const text = status === "drafting" ? `Finish the email to ${who || "the lab"}` : status === "contacted" ? `Wait for a reply from ${who || "them"}`
       : opening && !isSubmitted(status) && o.availability === "upcoming" ? "Should be open now. Take a look" : FALLBACK[status] ?? (["saved", "shortlisted"].includes(group) ? notStarted(o) : "Review it");
     next = { text, taskId: null, eventId: null };
-    trigger = group === "next" || group === "preparing" || (["shortlisted", "saved"].includes(group) && o.availability !== "closed" && !!nextDate && nextDate.type === "deadline" && !nextDate.overdue && daysBetween(today, nextDate.date) <= 21 && (group === "shortlisted" || o.priority === "starred")) || (group === "shortlisted" && !!opening);
+    trigger = group === "next" || group === "preparing" || (["shortlisted", "saved"].includes(group) && o.availability !== "closed" && !!due && daysBetween(today, due.date) <= 21 && (group === "shortlisted" || o.priority === "starred")) || (group === "shortlisted" && !!opening);
   }
 
   let score = 0;
@@ -63,16 +65,17 @@ export function compute(o: Row, tasks: Row[], events: Row[], today: string): Com
     if (d <= 14 && group !== "waiting") score += Math.min(remaining * 3, 12);
     if (task?.depends_on_other && d <= 28) score += 22; // other people need lead time
   } else if (task?.depends_on_other) score += 15;
-  if (follow) score += 15;
+  if (follow || next.nudge) score += 15;
   score += o.priority === "starred" ? 20 : o.priority === "low" ? -25 : 0;
   score += { next: 24, preparing: 12, shortlisted: 6, waiting: 0, saved: -10, closed: 0 }[group];
-  const waitingQuietly = group === "waiting" && !follow && !task;
+  const waitingQuietly = group === "waiting" && !follow && !task && !next.nudge;
   return { next, nextDate, progress, score, actionable: trigger && !waitingQuietly };
 }
 
-/** Next up: the most pressing concrete actions, shown in date order. Snoozed, archived, and closed items never appear. */
+/** Next up: the most pressing concrete actions, shown in date order. Snoozed, archived, and closed items never appear. Between one and three nudges show, if there are any. */
 export function nextUp(items: (OppItem & { actionable: boolean })[], today: string, limit = 5) {
-  return items.filter((i) => i.actionable && !i.archivedAt && !(i.snoozedUntil && i.snoozedUntil > today) && i.score >= 5)
-    .sort((a, b) => b.score - a.score).slice(0, limit)
-    .sort((a, b) => (a.nextDate?.date ?? "9999").localeCompare(b.nextDate?.date ?? "9999") || b.score - a.score);
+  const all = items.filter((i) => i.actionable && !i.archivedAt && !(i.snoozedUntil && i.snoozedUntil > today) && i.score >= 5).sort((a, b) => b.score - a.score);
+  const nudges = all.filter((i) => i.next.nudge).slice(0, 3), top = all.filter((i) => !i.next.nudge || nudges.includes(i)).slice(0, limit);
+  if (nudges[0] && !top.some((i) => i.next.nudge)) top.splice(-1, 1, nudges[0]); // dates always outrank a nudge, so one keeps a place
+  return top.sort((a, b) => (a.nextDate?.date ?? "9999").localeCompare(b.nextDate?.date ?? "9999") || b.score - a.score);
 }

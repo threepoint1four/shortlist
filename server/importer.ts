@@ -9,6 +9,7 @@ import { createOpp, isUserSet, log, mustGet, saveEvent, setStatus, updateOpp, we
 import { googleGet } from "./google.ts";
 import { UserError } from "./settings.ts";
 import { isSubmitted } from "./rank.ts";
+import { NOT_NEEDED } from "./quiet.ts";
 
 export interface Cell { v: string; link?: string; bool?: boolean }
 export interface Table { name: string; rows: Cell[][] }
@@ -324,8 +325,8 @@ export function storeImport(ctx: Ctx, name: string, tables: Table[]) {
 const csvCell = (v: unknown) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 export function exportCsv(ctx: Ctx, kind: string): string {
   const { db } = ctx;
-  if (kind === "calendar") return [["Name", "Organization", "Event type", "Date", "Time", "Time zone", "Confirmed", "Done", "Note"], ...all(db, "SELECT e.*, o.title, o.organization FROM events e JOIN opportunities o ON o.id=e.opportunity_id ORDER BY e.date").map((e) => [e.title, e.organization, e.type, e.precision === "month" ? e.date.slice(0, 7) : e.date, e.time, e.timezone, e.confirmed ? "yes" : "no", e.done_at ? "yes" : "no", e.note])].map((r) => r.map(csvCell).join(",")).join("\r\n");
-  const deadline = new Map(all(db, "SELECT opportunity_id, MIN(date) d FROM events WHERE type='deadline' GROUP BY opportunity_id").map((r) => [r.opportunity_id, r.d]));
+  if (kind === "calendar") return [["Name", "Organization", "Event type", "Date", "Time", "Time zone", "Confirmed", "Done", "Note"], ...all(db, "SELECT e.*, o.title, o.organization FROM events e JOIN opportunities o ON o.id=e.opportunity_id WHERE e.source<>? ORDER BY e.date", NOT_NEEDED).map((e) => [e.title, e.organization, e.type, e.precision === "month" ? e.date.slice(0, 7) : e.date, e.time, e.timezone, e.confirmed ? "yes" : "no", e.done_at ? "yes" : "no", e.note])].map((r) => r.map(csvCell).join(",")).join("\r\n");
+  const deadline = new Map(all(db, "SELECT opportunity_id, MIN(CASE precision WHEN 'month' THEN substr(date, 1, 7) ELSE date END) d FROM events WHERE type='deadline' GROUP BY opportunity_id").map((r) => [r.opportunity_id, r.d]));
   return [["Name", "Organization", "Category", "Season", "Status", "Applied", "Date applied", "Priority", "Availability", "Deadline", "Link", "Location", "Pay", "Eligibility", "Notes", "Tags", "Archived"],
     ...all(db, "SELECT * FROM opportunities ORDER BY created_at").map((o) => [o.title, o.organization, CATEGORIES[o.category as Category], o.season, STATUSES[o.status as Status].label, o.applied_on || o.applied_unknown ? "TRUE" : "FALSE", o.applied_on, o.priority, AVAILABILITY[o.availability as Availability], deadline.get(o.id), o.url, o.location, o.compensation, o.eligibility, o.notes, JSON.parse(o.tags).join("; "), o.archived_at ? "yes" : "no"])].map((r) => r.map(csvCell).join(",")).join("\r\n");
 }

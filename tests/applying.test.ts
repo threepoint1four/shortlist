@@ -124,6 +124,33 @@ describe("best picks", () => {
   });
 });
 
+describe("the deadline on something you've saved", () => {
+  const dated = async (...dates: object[]) => {
+    const m = await setup(), id = await m.add("Lab Program at Lakemont", { availability: "open" }); await m.bulk("status", [id], { status: "interested" }); for (const d of dates) await m.api.post(`/api/opportunities/${id}/events`, d);
+    return { ...m, id, match: () => worthApplying(m.ctx, 25, true).find((x) => x.id === id), item: () => m.api.get(`/api/opportunities/${id}`) };
+  };
+  test("counts even when another date comes first", async () => {
+    const { match } = await dated({ type: "recommendation", date: "2027-01-14" }, { type: "deadline", date: "2027-01-25", confirmed: false });
+    expect(match()!.deadline).toEqual({ date: "2027-01-25", confirmed: false }); expect(match()!.checks).toContain("Deadline isn't confirmed"); expect(match()!.checks).not.toContain("No deadline recorded");
+  });
+  test("still brings it to the top of the line-up, and to Home three weeks ahead", async () => {
+    const { ctx, api, id, add, bulk } = await dated({ type: "recommendation", date: "2027-01-14" }, { type: "deadline", date: "2027-01-25" }), other = await add("Math Program at Hartwell", { availability: "open" }); await bulk("status", [other], { status: "interested" });
+    await api.post(`/api/opportunities/${other}/events`, { type: "deadline", date: "2027-01-29" });
+    expect(worthApplying(ctx, 25, true).map((m) => m.organization)).toEqual(["Lakemont", "Hartwell"]); const todo = async () => (await api.get("/api/home")).nextUp.map((i: any) => i.id); expect(await todo()).toContain(id);
+    const early = await add("Topology Program at Ostrava", { availability: "open" }); await bulk("status", [early], { status: "interested" }); await api.post(`/api/opportunities/${early}/events`, { type: "deadline", date: "2027-02-02" }); expect(await todo()).not.toContain(early); // 22 days away
+  });
+  test("known only by its month, it isn't over until the month is, and no day is made up", async () => {
+    const { ctx, clock, id, api, bulk, match, item } = await dated({ type: "deadline", date: "2027-01-01", precision: "month", confirmed: true }), home = () => worthApplying(ctx).map((m) => m.id);
+    expect(await item()).toMatchObject({ weak: "", lane: "apply" }); expect(match()).toMatchObject({ deadline: { date: "2027-01-01", confirmed: true, precision: "month" }, state: "check_first" }); expect(match()!.checks).toContain("Only the month of the deadline is known"); expect(home()).toContain(id);
+    await api.patch(`/api/opportunities/${id}`, { availability: "unknown" }); expect((await item()).lane).toBe("apply");
+    const file = String((await api.call("GET", "/api/export/opportunities.csv")).json), window = async () => (await api.get("/api/opportunities?groupBy=deadline&per=50")).groups.find((g: any) => g.items.length).label; expect.soft(file).toContain(",2027-01,"); expect.soft(await window()).toBe("Next 30 days");
+    const fresh = await setup(), tables = [{ name: "list", rows: parseCsv(file) }]; commit(fresh.ctx, storeImport(fresh.ctx, "list.csv", tables).id, tables.map(guessMapping), {}); expect(all(fresh.db, "SELECT type, date, precision FROM events")).toEqual([{ type: "deadline", date: "2027-01-01", precision: "month" }]);
+    clock.now = new Date("2027-01-31T15:00:00Z"); expect.soft(await window()).toBe("Next 7 days"); expect((await item()).weak).toBe(""); expect(match()).toBeDefined();
+    clock.now = new Date("2027-02-01T15:00:00Z"); expect((await item()).weak).toBe("The deadline has passed"); expect(match()).toBeUndefined();
+    await bulk("priority", [id], { priority: "starred" }); await api.patch(`/api/opportunities/${id}`, { availability: "open" }); expect(await item()).toMatchObject({ weak: "", lane: "apply" }); expect(match()).toBeUndefined();
+  });
+});
+
 describe("what's probably not worth it on your own list", () => {
   test("gets a reason, and starring or planning to apply always wins", async () => {
     const { api, add, bulk, lanes } = await setup();

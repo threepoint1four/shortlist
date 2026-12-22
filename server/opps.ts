@@ -1,13 +1,14 @@
 import {
-  AREA, AUDIENCES, AUDIENCE_FILTERS, AVAILABILITY, CATEGORIES, EVENT_TYPES, GROUPS, LANES, LIST_ORDER, STATUSES, TYPES, groupOf,
-  type Audience, type Category, type Profile, type Trait, type Group, type GroupPage, type Lane, type OppDetail, type OppItem, type Status,
+  AREA, AUDIENCES, AUDIENCE_FILTERS, AVAILABILITY, CATEGORIES, EVENT_TYPES, GROUPS, LANES, LIST_ORDER, STATUSES, TYPES, eventMatters, groupOf,
+  statusesIn, type Audience, type Category, type Profile, type Settings, type Trait, type Group, type GroupPage, type Lane, type OppDetail, type OppItem, type Status,
 } from "../shared/model.ts";
-import { addDays, daysBetween, isDate } from "../shared/dates.ts";
+import { addDays, daysBetween, isDate, lastDay } from "../shared/dates.ts";
 import { all, insert, newId, one, patch, run, type DB, type Row } from "./db.ts";
 import { iso, today, type Ctx } from "./context.ts";
 import { compute, isSubmitted } from "./rank.ts";
+import { NOT_NEEDED, quietOf, type Talk } from "./quiet.ts";
 import { canonicalUrl, findMatch, keysFor, normalizeSeason } from "./normalize.ts";
-import { UserError, getSettings } from "./settings.ts";
+import { UserError, getSettings, mustBeZone } from "./settings.ts";
 import { checkEligibility, clean, guessCategory } from "./text.ts";
 import { isAbroad, outOfReach, payScore, quality, signalsOf } from "./signals.ts";
 
@@ -22,7 +23,7 @@ function weakOf(o: Row, live: Row[], day: string, p: Profile): string {
   if (o.priority === "starred") return "";
   if (o.eligibility_state === "ineligible") return (o.eligibility as string).split(/\.\s+|\.$/).find((x) => RULED_OUT.test(x)) ?? "You don't meet the requirements";
   const deadlines = live.filter((e) => e.type === "deadline");
-  if (deadlines.length && deadlines.every((e) => e.date < day)) return "The deadline has passed";
+  if (deadlines.length && deadlines.every((e) => lastDay(e.date, e.precision) < day)) return "The deadline has passed";
   if (!o.url && !o.apply_url && !o.summary && !o.notes && !o.eligibility) return "No link or details saved";
   const pay = payScore(o.compensation), help = /"(travel|housing)"/.test(o.traits);
   if (CAMP.test(`${o.title} ${o.organization}`)) return "Camp or teaching job";
@@ -38,10 +39,10 @@ function laneOf(o: Row, live: Row[], day: string, weak: string): Lane {
   if (g === "preparing") return "doing";
   if (weak) return "skip";
   const due = (t: string) => { const l = live.filter((e) => e.type === t && e.precision !== "month"); return l.length > 0 && l.every((e) => e.date <= day); };
-  return ["open", "rolling"].includes(o.availability) || due("opening") || due("target") || (o.availability === "unknown" && live.some((e) => e.type === "deadline" && e.date >= day)) ? "apply" : "later";
+  return ["open", "rolling"].includes(o.availability) || due("opening") || due("target") || (o.availability === "unknown" && live.some((e) => e.type === "deadline" && lastDay(e.date, e.precision) >= day)) ? "apply" : "later";
 }
-export function toItem(o: Row, tasks: Row[], events: Row[], day: string, p: Profile): OppItem & { actionable: boolean } {
-  const c = compute(o, tasks, events, day), traits: Trait[] = JSON.parse(o.traits), signals = { audience: o.audience as Audience, traits, standing: o.standing as 0 };
+export function toItem(o: Row, tasks: Row[], events: Row[], day: string, s: Settings, talk: Talk = {}): OppItem & { actionable: boolean } {
+  const p = s.profile, c = compute(o, tasks, events, day, quietOf(o, tasks, events, talk, s, day)), traits: Trait[] = JSON.parse(o.traits), signals = { audience: o.audience as Audience, traits, standing: o.standing as 0 };
   const merit = (p.topics[o.category as Category] ?? 0) * 8 + quality({ ...signals, abroad: isAbroad(o.location, o.title) }, p)
     + ({ starred: 26, normal: 0, low: -30 } as Record<string, number>)[o.priority]! + ({ eligible: 8, uncertain: 0, ineligible: -60 } as Record<string, number>)[o.eligibility_state]! - (o.availability === "closed" ? 40 : 0) + payScore(o.compensation);
   const live = events.filter((e) => !e.done_at), weak = weakOf(o, live, day, p);
@@ -61,9 +62,13 @@ export function loadItems(ctx: Ctx, where = "archived_at IS NULL", args: unknown
   const { db } = ctx, day = today(ctx), sub = `SELECT id FROM opportunities WHERE ${where}`;
   const opps = all(db, `SELECT * FROM opportunities WHERE ${where}`, ...args);
   const tasks = bucket(all(db, `SELECT * FROM tasks WHERE opportunity_id IN (${sub})`, ...args));
-  const events = bucket(all(db, `SELECT * FROM events WHERE done_at IS NULL AND opportunity_id IN (${sub})`, ...args)), p = getSettings(db).profile;
-  return opps.map((o) => toItem(o, tasks.get(o.id) ?? [], events.get(o.id) ?? [], day, p));
+  const events = bucket(all(db, `SELECT * FROM events WHERE opportunity_id IN (${sub})`, ...args)), talk = talks(db, sub, args), s = getSettings(db);
+  return opps.map((o) => toItem(o, tasks.get(o.id) ?? [], events.get(o.id) ?? [], day, s, talk.get(o.id)));
 }
+export const WAITING_NOW = `status IN (${statusesIn("waiting").map((s) => `'${s}'`).join(",")})`;
+/** For everything you're waiting on: when you last logged hearing from them, and when it got its current status. */
+const talks = (db: DB, sub: string, args: unknown[]) => new Map(all(db, `SELECT o.id, MAX(CASE WHEN h.kind='contact' THEN h.at END) contact, MAX(CASE WHEN h.to_status=o.status THEN h.at END) marked
+  FROM opportunities o JOIN history h ON h.opportunity_id=o.id WHERE o.${WAITING_NOW} AND o.id IN (${sub}) GROUP BY o.id`, ...args).map((r) => [r.id as string, r as Talk]));
 
 /** Class-year and quick filters, shared by Discover and your own list. Values are checked, so they're safe to inline. */
 export function signalSql(q: { audience?: string; area?: string }): string[] {
@@ -99,7 +104,7 @@ const DEADLINE_WINDOWS = [
 ];
 function windowOf(i: OppItem, day: string) {
   if (!i.nextDate) return "none";
-  const d = daysBetween(day, i.nextDate.date);
+  const d = daysBetween(day, lastDay(i.nextDate.date, i.nextDate.precision));
   return i.nextDate.overdue ? "overdue" : d <= 7 ? "week" : d <= 30 ? "month" : "later";
 }
 const list = (s?: string) => (s ? s.split(",").filter(Boolean) : []);
@@ -169,7 +174,7 @@ export function detail(ctx: Ctx, id: string): OppDetail {
   const { db } = ctx, o = mustGet(db, id);
   const tasks = all(db, "SELECT * FROM tasks WHERE opportunity_id=? ORDER BY done_at IS NOT NULL, due IS NULL, due, created_at", id);
   const events = all(db, "SELECT * FROM events WHERE opportunity_id=? ORDER BY date, time", id);
-  const { actionable: _, ...item } = toItem(o, tasks, events, today(ctx), getSettings(db).profile);
+  const { actionable: _, ...item } = toItem(o, tasks, events, today(ctx), getSettings(db), talks(db, "SELECT ?", [id]).get(id));
   return {
     ...item, location: o.location, compensation: o.compensation, eligibility: o.eligibility, requirements: o.requirements, summary: o.summary, notes: o.notes,
     appliedUnknown: !!o.applied_unknown, watch: !!o.watch, watchCheckedAt: o.watch_checked_at, watchError: o.watch_error, extractionError: o.extraction_error, createdAt: o.created_at,
@@ -375,7 +380,7 @@ export function saveEvent(ctx: Ctx, oppId: string, e: { id?: string; type?: stri
   const row: Row = {};
   if (e.type) row.type = e.type;
   if (e.date) row.date = e.date;
-  if (e.time !== undefined) { row.time = e.time || null; row.precision = e.time ? "time" : "day"; row.timezone = e.time ? e.timezone || getSettings(db).timezone : null; }
+  if (e.time !== undefined) { row.time = e.time || null; row.precision = e.time ? "time" : "day"; row.timezone = e.time ? mustBeZone(e.timezone || getSettings(db).timezone) : null; }
   if (e.precision && ["day", "month", "time"].includes(e.precision) && !e.time) row.precision = e.precision === "time" ? "day" : e.precision;
   if (e.note !== undefined) row.note = clean(e.note, 500);
   if (e.confirmed !== undefined) row.confirmed = e.confirmed ? 1 : 0;
@@ -386,6 +391,7 @@ export function saveEvent(ctx: Ctx, oppId: string, e: { id?: string; type?: stri
     const cur = one(db, "SELECT * FROM events WHERE id=? AND opportunity_id=?", id, oppId);
     if (!cur) throw new UserError("That date no longer exists.", 404);
     if ((e.date && e.date !== cur.date) || e.time !== undefined) row.source = "user";
+    if (e.done === false && cur.source === NOT_NEEDED) Object.assign(row, { source: "user", note: "" }); // it's needed after all
     patch(db, "events", id, row);
     if (e.date && e.date !== cur.date) log(ctx, oppId, "date", `${EVENT_TYPES[cur.type as keyof typeof EVENT_TYPES]} moved from ${cur.date} to ${e.date}`);
     if (e.done && !cur.done_at) log(ctx, oppId, "date", `Done: ${EVENT_TYPES[cur.type as keyof typeof EVENT_TYPES]} on ${cur.date}`);
@@ -398,6 +404,18 @@ export function saveEvent(ctx: Ctx, oppId: string, e: { id?: string; type?: stri
   }
   patch(db, "opportunities", oppId, { updated_at: iso(ctx) });
   return id;
+}
+
+/** Answers a nudge to follow up: you did, you will in a week, or there's no need. */
+export function answerNudge(ctx: Ctx, id: string, answer: string) {
+  const { db } = ctx, day = today(ctx), at = iso(ctx);
+  mustGet(db, id);
+  if (answer === "later") { saveEvent(ctx, id, { type: "follow_up", date: addDays(day, 7), confirmed: true }); return; }
+  if (answer !== "done" && answer !== "never") throw new UserError("That action isn't available.");
+  const done = answer === "done";
+  insert(db, "events", { id: newId(), opportunity_id: id, type: "follow_up", date: day, precision: "day", confirmed: 1, note: done ? "" : "Not needed", source: done ? "nudge" : NOT_NEEDED, done_at: at, created_at: at });
+  log(ctx, id, "date", done ? "Followed up" : "No follow-up needed");
+  patch(db, "opportunities", id, { updated_at: at });
 }
 
 // ---------- quick add ----------
@@ -449,14 +467,13 @@ export function enqueueExtraction(ctx: Ctx, id: string) {
 
 export function calendar(ctx: Ctx, from: string, to: string) {
   const day = today(ctx);
-  const ev = all(ctx.db, `SELECT e.*, o.title otitle, o.organization, o.status FROM events e JOIN opportunities o ON o.id=e.opportunity_id
-    WHERE o.archived_at IS NULL AND e.date BETWEEN ? AND ? ORDER BY e.date, e.time`, from, to);
-  const ts = all(ctx.db, `SELECT t.*, o.title otitle, o.organization, o.status FROM tasks t JOIN opportunities o ON o.id=t.opportunity_id
+  const ev = all(ctx.db, `SELECT e.*, o.title otitle, o.organization, o.status, COALESCE(o.apply_url, o.url) link FROM events e JOIN opportunities o ON o.id=e.opportunity_id
+    WHERE o.archived_at IS NULL AND e.source<>'${NOT_NEEDED}' AND e.date BETWEEN ? AND ? ORDER BY e.date, e.time`, from, to);
+  const ts = all(ctx.db, `SELECT t.*, o.title otitle, o.organization, o.status, COALESCE(o.apply_url, o.url) link FROM tasks t JOIN opportunities o ON o.id=t.opportunity_id
     WHERE o.archived_at IS NULL AND t.due BETWEEN ? AND ? ORDER BY t.due`, from, to);
-  const settled = (r: Row, prep: boolean) => !!r.done_at || groupOf(r.status) === "closed" || (prep && isSubmitted(r.status));
   return [
-    ...ev.map((e) => ({ id: e.id, opportunityId: e.opportunity_id, title: e.otitle, organization: e.organization, type: e.type, label: e.note, date: e.date, time: e.time, timezone: e.timezone, precision: e.precision, confirmed: !!e.confirmed, settled: settled(e, ["opening", "deadline", "target"].includes(e.type)), overdue: e.date < day })),
-    ...ts.map((t) => ({ id: t.id, opportunityId: t.opportunity_id, title: t.otitle, organization: t.organization, type: "task", label: t.title, date: t.due, time: null, timezone: null, precision: "day", confirmed: true, settled: settled(t, t.kind === "apply"), overdue: t.due < day })),
+    ...ev.map((e) => ({ id: e.id, opportunityId: e.opportunity_id, title: e.otitle, organization: e.organization, type: e.type, label: e.note, date: e.date, time: e.time, timezone: e.timezone, precision: e.precision, confirmed: !!e.confirmed, url: e.link as string | null, settled: !!e.done_at || !eventMatters(e.type, e.status), overdue: e.date < day })),
+    ...ts.map((t) => ({ id: t.id, opportunityId: t.opportunity_id, title: t.otitle, organization: t.organization, type: "task", label: t.title, date: t.due, time: null, timezone: null, precision: "day", confirmed: true, url: t.link as string | null, settled: !!t.done_at || groupOf(t.status) === "closed" || (t.kind === "apply" && isSubmitted(t.status)), overdue: t.due < day })),
   ].sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? "24").localeCompare(b.time ?? "24"));
 }
 export const agenda = (ctx: Ctx, days = 14, limit = 6) => calendar(ctx, today(ctx), addDays(today(ctx), days)).filter((e) => !e.settled && e.precision !== "month").slice(0, limit);

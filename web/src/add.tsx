@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, Calendar, Compass, House, Layers, ListChecks, Plus, Search, Send, Settings, Trash2, Upload } from "lucide-react";
 import type { GroupPage } from "../../shared/model.ts";
 import { act, api, go, openItem, toast, useApi, useDebounced } from "./lib.tsx";
-import { Button, Dialog, StageMark } from "./ui.tsx";
+import { Button, Dialog, StageMark, When } from "./ui.tsx";
 
 let show: ((o: { applied?: boolean; text?: string } | null) => void) | null = null;
 export const openAdd = (o: { applied?: boolean; text?: string } = {}) => show?.(o);
@@ -29,7 +29,7 @@ function QuickAdd({ req, today, close }: { req: { applied?: boolean; text?: stri
   return <Dialog title="Add an opportunity" onClose={close}><form onSubmit={(e) => { e.preventDefault(); void save(); }}>
     <textarea className="input add-input" autoFocus rows={2} placeholder="Paste a link, or type something like ML Intern at Acme" aria-label="Name, link, or note" value={text} onChange={(e) => { setText(e.target.value); setError(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void save(e.metaKey || e.ctrlKey ? "open" : undefined); } }} />
     <div className="add-applied"><label className="check-line"><input type="checkbox" checked={applied} onChange={(e) => setApplied(e.target.checked)} />Already applied</label>
-      {applied && <label className="add-date">on <input type="date" className="input" max={today} value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date applied, optional" /><small className="muted">Leave blank if you don't remember</small></label>}</div>
+      {applied && <label className="add-date">on <When type="date" label="Date applied, optional" hint="Date" max={today} value={date} onChange={(e) => setDate(e.target.value)} /><small className="muted">Leave blank if you don't remember</small></label>}</div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="dialog-actions"><Button kind="quiet" onClick={() => save("open")} disabled={busy}>Save and open</Button><Button kind="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</Button></div>
   </form></Dialog>;

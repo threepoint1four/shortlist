@@ -1,5 +1,6 @@
 // Builds the public listings file for the browser version: node scripts/collect.ts <folder> [previous listings.json, a file or address]
 // It reads public sources only. It never opens data/, so nothing of yours can end up in the file.
+// COMMIT is the version of the code this goes out with, so the next morning can rebuild that one (scripts/plan.ts).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDb } from "../server/open.ts";
@@ -22,5 +23,5 @@ const began = Date.now(), feed = await collect(ctx, before, { boards: num("READ_
 mkdirSync(folder, { recursive: true });
 const body = JSON.stringify(feed), n = feed.sources.reduce((s, x) => s + x.items.length, 0);
 writeFileSync(join(folder, "listings.json"), body);
-writeFileSync(join(folder, "latest.json"), JSON.stringify({ v: feed.v, builtAt: feed.builtAt, count: n }));
+writeFileSync(join(folder, "latest.json"), JSON.stringify({ v: feed.v, builtAt: feed.builtAt, count: n, commit: process.env.COMMIT }));
 console.log(`${n.toLocaleString("en-US")} listings from ${feed.sources.filter((s) => !s.error).length} of ${feed.sources.length} sources, ${(body.length / 1e6).toFixed(1)} MB, in ${Math.round((Date.now() - began) / 1000)} s`);

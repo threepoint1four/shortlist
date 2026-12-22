@@ -31,7 +31,7 @@ To look around with made-up data first, run `npm run demo` and open http://local
 
 ## The browser version
 
-GitHub Pages only hands out files, so the whole app, database included, runs inside your browser. Every morning before 7 Eastern, GitHub reads the same public sources and publishes one file of listings, which the app then sorts for you on your device.
+GitHub Pages only hands out files, so the whole app, database included, runs inside your browser. Each morning, GitHub reads the same public sources and publishes one file of listings, which the app then sorts for you on your device. GitHub starts timed jobs late, and skips some when it's busy, so there are five tries a day, the first at about 6 Eastern. The first to run does the work and the rest stop. Discover always shows how old the listings are. To refresh them yourself, open **Actions**, then **Publish**, then **Run workflow** on GitHub, and choose **yes**.
 
 **What's public:** the code and that file of listings. **What isn't:** your list, your profile, and what you've applied to. They stay in your browser. Anyone can open the address, but they get an empty tracker of their own.
 
@@ -78,6 +78,15 @@ npm run background install
 **Too early** holds good roles you can't apply to yet only because of your class year or graduation date, grouped by the summer you'd fit. Choose Remind me to put one on your list. It comes back on August 1 of the year before, and sooner if a posting you can apply to turns up. For the rest, a notice tells you when their year arrives. This all depends on the class year and graduation date in Settings, Profile. With a graduation date set, the app asks you each August to update your class year.
 
 **Start applying**, on Home, takes you through what's open one at a time: near deadlines from your list first, then the strongest new finds.
+
+**Follow-up nudges.** When an application has been quiet for three weeks, Home and the item itself suggest following up, and say what the wait counts from, such as "No reply since you applied on Nov 10". Programs get twice as long, counted from their deadline. People you emailed get about half as long. Choose **I followed up**, **Update** if you did hear back, **Remind me in a week**, or **No follow-up needed**. You're asked at most twice about the same silence, and never about low-priority items. Change the wait or turn it off in Settings, Reminders. Nudges show while the app is open; they aren't emailed or sent to your phone.
+
+**Dates in your phone's calendar.** Press the calendar button next to any date still ahead, on Home, on the Calendar page, or in an item's details. **Add all** on the Calendar page takes every date at once. The first time, you choose Apple Calendar or Google Calendar. A date known only by its month has no button until you fill in the day.
+
+- **Apple Calendar** (or Outlook, or anything else that opens calendar files) gets the date with alerts: 3 days and 1 day before a deadline, and 1 day and 1 hour before an interview.
+- **Google Calendar** opens with the date filled in, and you press Save. Google's link can't set alerts, so pick one before you save if you want it. On a phone, sign in to Google first. Google takes **Add all** only on a computer, and the steps are shown.
+- Your calendar keeps its own copy. If a date moves, press the button again: Apple Calendar offers to update the one it has. In Google Calendar, change or delete the old one.
+- The computer version can't be opened from your phone. Use the browser version there, or add dates on the computer and let your calendar bring them over.
 
 **Deleted** keeps what you remove until you delete it forever. Until then, importing or checking for listings won't bring it back.
 
@@ -192,10 +201,10 @@ npm run test:e2e
 npm run test:pages
 ```
 
-The first runs 203 checks of the rules, ranking, imports, email matching, scheduling, security, and sync. Add `DB=browser` in front to run them on the browser version's database. The second drives the app in your installed Chrome against 530 made-up records, and the third does the same for the browser version. None of them touches your data, sends email, or calls outside services. Run `npm run build` before the second and `npm run build:pages` before the third.
+The first runs 266 checks of the rules, ranking, nudges, calendar files, imports, email matching, scheduling, security, and sync. Add `DB=browser` in front to run them on the browser version's database. The second drives the app in your installed Chrome against 530 made-up records, and the third does the same for the browser version. None of them touches your data, sends email, or calls outside services. Run `npm run build` before the second and `npm run build:pages` before the third.
 
 [TESTING.md](TESTING.md) lists what was verified, and which connections haven't been tried with a real account.
 
 ## Layout
 
-`server/` holds the API, sources, scheduler, and ranking. `web/src/` is the interface, and `web/src/local/` runs the server's code inside the browser and handles sync. `.github/workflows/pages.yml` publishes the site and its daily listings. `shared/` has the statuses and date rules both use. `npm run dev` rebuilds as you edit, at http://localhost:5173.
+`server/` holds the API, sources, scheduler, and ranking. `web/src/` is the interface, and `web/src/local/` runs the server's code inside the browser and handles sync. `.github/workflows/pages.yml` publishes the site and its daily listings, and `scripts/plan.ts` decides which of the two a run should do. `shared/` has the statuses and date rules both use. `npm run dev` rebuilds as you edit, at http://localhost:5173.

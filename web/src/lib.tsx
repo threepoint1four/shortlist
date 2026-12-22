@@ -34,6 +34,13 @@ export const useApi = <T,>(path: string | null, opts: { every?: number | false; 
 /** A download link's address on the server, or a click that makes the file here. */
 export const download = (path: string) => (local ? { href: "#", onClick: (e: React.MouseEvent) => { e.preventDefault(); void local.then((l) => l.download(path)).catch((x) => toast({ text: (x as Error).message, error: true })); } } : { href: `/api${path}`, download: true });
 
+/** Makes a file and hands it to the browser right away. Says what went wrong instead of saving an error message as a file. */
+export async function save(path: string) {
+  if (local) return (await local).download(path);
+  const r = await fetch(`/api${path}`); if (!r.ok) throw new ApiError((await r.json().catch(() => ({}))).error ?? "The file couldn't be made. Try again.", r.status);
+  const link = document.createElement("a"); link.href = URL.createObjectURL(await r.blob()); link.download = /filename="(.+?)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? "shortlist"; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+}
+
 // ---------- toasts and undo ----------
 export interface Toast { id: number; text: string; undoId?: string | null; error?: boolean; action?: { label: string; run: () => void } }
 let toasts: Toast[] = [], seq = 0;
@@ -79,10 +86,11 @@ export function A({ to, children, ...rest }: { to: string } & React.AnchorHTMLAt
 }
 
 // ---------- small hooks ----------
+export function stored<T>(key: string, initial: T): T { try { const s = localStorage.getItem(`shortlist:${key}`); return s ? JSON.parse(s) : initial; } catch { return initial; } }
+export function store(key: string, v: unknown) { try { localStorage.setItem(`shortlist:${key}`, JSON.stringify(v)); } catch { /* private mode */ } }
 export function useStored<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void] {
-  const [v, set] = useState<T>(() => { try { const s = localStorage.getItem(`shortlist:${key}`); return s ? JSON.parse(s) : initial; } catch { return initial; } });
-  const save = useCallback((n: T | ((p: T) => T)) => set((p) => { const next = typeof n === "function" ? (n as (p: T) => T)(p) : n; try { localStorage.setItem(`shortlist:${key}`, JSON.stringify(next)); } catch { /* private mode */ } return next; }), [key]);
-  return [v, save];
+  const [v, set] = useState<T>(() => stored(key, initial));
+  return [v, useCallback((n: T | ((p: T) => T)) => set((p) => { const next = typeof n === "function" ? (n as (p: T) => T)(p) : n; store(key, next); return next; }), [key])];
 }
 const AWAY = 4 * 36e5;
 /** When your last look at Discover ended, so what turned up since then can be called new. Four hours away ends a visit. */

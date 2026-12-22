@@ -82,9 +82,15 @@ export function QuickFilters({ value, onChange, children, years = true }: { valu
   </div>;
 }
 /** One more tap-to-filter button, with how many it would show. */
-export const Chip = ({ on, label, n, onClick }: { on: boolean; label: string; n?: number; onClick: () => void }) => <button type="button" aria-pressed={on} onClick={onClick}>{label}{!!n && <span className="n">{n.toLocaleString("en-US")}</span>}</button>;
+export const Chip = ({ on, label, n, onClick }: { on: boolean; label: string; n?: number; onClick: () => void }) => <button type="button" aria-pressed={on} aria-label={n ? `${label}, ${n.toLocaleString("en-US")}` : undefined} onClick={onClick}>{label}{!!n && <span className="n">{n.toLocaleString("en-US")}</span>}</button>;
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="empty"><h3>{title}</h3>{children && <div>{children}</div>}</div>;
 export const Loading = ({ rows = 5 }: { rows?: number }) => <div className="skeleton" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} style={{ width: `${88 - (i % 4) * 11}%` }} />)}</div>;
 export const Problem = ({ error, retry, stale }: { error: Error; retry: () => void; stale?: boolean }) => <div className="problem" role="alert"><span>{stale ? "Showing the last version loaded. " : ""}{error.message}</span><Button onClick={retry}>Try again</Button></div>;
 export const Field = ({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) => <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+/** A date or time. Empty, it's a blank box on an iPhone, so there it says what goes in it. */
+export function When({ label, hint = label, onChange, ...p }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+  const box = useRef<HTMLInputElement>(null), [blank, see] = useState(!p.defaultValue), empty = p.value === undefined ? blank : !p.value;
+  useEffect(() => { const form = box.current?.form, again = () => see(!p.defaultValue); form?.addEventListener("reset", again); return () => form?.removeEventListener("reset", again); }, []);
+  return <input ref={box} className="input" aria-label={label} data-empty={empty ? hint : undefined} onChange={(e) => { see(!e.target.value); onChange?.(e); }} {...p} />;
+}
 export const Toggle = ({ label, hint, checked, onChange, disabled }: { label: string; hint?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) => <label className={`toggle${disabled ? " off" : ""}`}><span>{label}{hint && <small>{hint}</small>}</span><input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /></label>;

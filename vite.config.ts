@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => ({
   server: { port: 5173, proxy: { "/api": { target: "http://127.0.0.1:4173" } } },
   ...(mode === "pages" && {
     base,
-    define: { __BUILD__: JSON.stringify(process.env.GITHUB_SHA?.slice(0, 12) ?? String(Date.now())) },
+    define: { __BUILD__: JSON.stringify((process.env.COMMIT || process.env.GITHUB_SHA)?.slice(0, 12) ?? String(Date.now())) },
     resolve: { alias: { "node:crypto": here("web/src/local/node.ts"), "node:util": here("web/src/local/node.ts") } },
     worker: { format: "es" as const },
   }),

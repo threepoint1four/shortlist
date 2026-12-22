@@ -40,7 +40,7 @@ export function ask(path: string, method: string, body?: unknown): Promise<Answe
 /** Exports are made in the background thread, then handed to the browser as an ordinary download. */
 export async function download(path: string) {
   const a = await ask(path, "GET"), link = document.createElement("a");
-  if (a.status !== 200) throw new Error("The file couldn't be made. Try again.");
+  if (a.status !== 200) { let why; try { why = JSON.parse(a.text).error; } catch { /* no reason given */ } throw new Error(why ?? "The file couldn't be made. Try again."); }
   link.href = URL.createObjectURL(new Blob([a.text], { type: a.type })); link.download = a.name ?? "shortlist"; link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
 }

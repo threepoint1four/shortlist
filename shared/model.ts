@@ -111,6 +111,8 @@ export const EVENT_TYPES = {
   decision: "Decision expected",
 } as const;
 export type EventType = keyof typeof EVENT_TYPES;
+/** Opening, deadline, and target dates stop mattering once you apply, and every date does once it's over. */
+export const eventMatters = (type: EventType, status: Status) => groupOf(status) !== "closed" && !(["waiting", "next"].includes(groupOf(status)) && ["opening", "deadline", "target"].includes(type));
 
 export const AVAILABILITY = {
   unknown: "Unknown", upcoming: "Upcoming", open: "Open", rolling: "Rolling", closed: "Closed",
@@ -123,7 +125,7 @@ export type Precision = "time" | "day" | "month";
 export interface NextDate {
   date: string; time: string | null; type: EventType | "task"; precision: Precision; confirmed: boolean; overdue: boolean;
 }
-export interface NextAction { text: string; taskId: string | null; eventId: string | null }
+export interface NextAction { text: string; taskId: string | null; eventId: string | null; /** Set when nothing has been heard for a while: why it's time to ask, and since when. */ nudge?: { why: string; since: string } }
 
 export interface OppItem {
   id: string; title: string; organization: string; category: Category; type: OppType; status: Status; group: Group;
@@ -167,6 +169,7 @@ export interface Profile {
 }
 export interface Settings {
   timezone: string; discoveryTime: string; discoveryEnabled: boolean; reminderDays: number[];
+  /** Weeks without a reply before a nudge to follow up. 0 turns them off. */ followUpWeeks: number;
   digest: { enabled: boolean; day: number; time: string; address: string; verified: boolean };
   gmailScanDays: number; aiEnabled: boolean; profile: Profile;
 }
@@ -178,7 +181,7 @@ export interface Mine { id: string; title: string; organization: string; season:
 export interface Match {
   id: string; from: "discovery" | "library"; opportunityId: string | null; title: string; organization: string; category: Category;
   season: string; url: string; location: string; compensation: string; state: "confirmed" | "check_first";
-  eligibility: Eligibility; deadline: { date: string; confirmed: boolean } | null; availability: Availability;
+  eligibility: Eligibility; deadline: { date: string; confirmed: boolean; /** Set when only the month is known. */ precision?: "month" } | null; availability: Availability;
   reason: string; step: string; checks: string[]; source: string; evidenceUrl: string; checkedAt: string; postedAt: string | null;
   audience: Audience; traits: Trait[]; isNew?: boolean; weak?: string; /** Others from the same company, held back so one name can't fill the page. */ more?: number; similarTo?: { id: string; title: string; mark?: Mark } | null;
   /** Set once it's on your list. */ mark?: Mark;

@@ -12,6 +12,7 @@ import { actOnDiscovery, discoverList, rescore, runDiscovery, worthApplying } fr
 import { listNotifications } from "./notify.ts";
 import { ADAPTERS, sourceFromUrl } from "./sources/index.ts";
 import { listSuggestions, resolveSuggestion } from "./gmail.ts";
+import { ics } from "./ics.ts";
 import { commit, exportCsv, parseCsv, parseXlsx, preview, storeImport, type Mapping } from "./importer.ts";
 import { runNow, runStatus } from "./scheduler.ts";
 
@@ -101,6 +102,7 @@ export function dataRoutes(app: Hono, ctx: Ctx) {
 
   app.post("/api/opportunities/:id/tasks", async (c) => { const id = c.req.param("id"), b = await body(c); return c.json(opps.withUndo(ctx, b.done ? "Done" : "Saved task", { opps: [id] }, () => { opps.saveTask(ctx, id, b); })); });
   app.post("/api/opportunities/:id/events", async (c) => { const id = c.req.param("id"), b = await body(c); return c.json(opps.withUndo(ctx, b.done ? "Done" : "Saved date", { opps: [id] }, () => { opps.saveEvent(ctx, id, { ...b, confirmed: b.confirmed ?? (b.id ? undefined : true), source: undefined }); })); });
+  app.post("/api/opportunities/:id/nudge", async (c) => { const id = c.req.param("id"), { action } = await body(c); return c.json(opps.withUndo(ctx, action === "done" ? "Followed up" : action === "later" ? "Reminder set" : "No follow-up needed", { opps: [id] }, () => opps.answerNudge(ctx, id, String(action)))); });
   app.post("/api/opportunities/:id/links", async (c) => {
     const id = c.req.param("id"), b = await body(c), url = opps.webUrl(String(b.url ?? ""));
     const kind = ["draft", "resume", "transcript", "source", "other"].includes(b.kind) ? b.kind : "other";
@@ -185,6 +187,11 @@ export function dataRoutes(app: Hono, ctx: Ctx) {
   app.get("/api/export/:what", (c) => {
     const w = c.req.param("what"), name = `shortlist-${w.replace(/\..*/, "")}-${today(ctx)}`;
     if (w === "opportunities.csv" || w === "calendar.csv") return c.body("\ufeff" + exportCsv(ctx, w.split(".")[0]!), 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}.csv"` });
+    if (w === "calendar.ics") {
+      const id = c.req.query("id"), file = ics(ctx, id);
+      if (!file) throw new UserError(id ? "That date isn't coming up anymore." : "There are no dates ahead to add.", 404);
+      return c.body(file, 200, { "content-type": "text/calendar; charset=utf-8", "content-disposition": `attachment; filename="${name}.ics"` });
+    }
     if (w !== "everything.json") throw new UserError("Not found.", 404);
     const out = Object.fromEntries([...OPP_TABLES, "discoveries", "sources", "suggestions"].map((t) => [t, all(db, `SELECT * FROM ${t}`)]));
     return c.body(JSON.stringify({ exportedAt: iso(ctx), settings: getSettings(db), ...out }, null, 1), 200, { "content-type": "application/json", "content-disposition": `attachment; filename="${name}.json"` });
