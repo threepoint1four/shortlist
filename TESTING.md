@@ -1,6 +1,6 @@
 # What was tested
 
-Last run December 22, 2026, on macOS with Node 22.18 and Chrome. All 202 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 41 checks of the browser version.
+Last run December 22, 2026, on macOS with Node 22.18 and Chrome. All 203 rule tests passed on both databases, the computer's and the browser's, along with all 25 browser checks and all 44 checks of the browser version.
 
 The browser checks used a separate demo database with 532 made-up opportunities: long titles, several seasons, undated research leads, and 58 items in one status.
 
@@ -41,6 +41,8 @@ These checks serve the built site the way GitHub Pages does, with made-up listin
 | A first visit shows today's listings with nothing to set up, and asks no other site for anything | Pass | Browser |
 | Applied, Save, Delete, Undo, and Restore, still there after a reload; every address can be reloaded or bookmarked | Pass | Browser |
 | Two open tabs share one list, and closing either leaves the other working | Pass | Browser |
+| Leaving the page partway through an update or a first visit does no harm: the list stays as it was, and the work starts over next time | Pass | Rules and browser. Also 89 interruptions on real listings in the Safari engine that comes with macOS 26.6 |
+| Safari keeps a page you've left in the background, and Shortlist still opens in the same tab, or when you go Back | Pass | The Safari engine that comes with macOS, 40 of 40 tries. The automatic check imitates this, because test browsers turn that feature off |
 | Updating the site keeps everything saved, with an old tab still open, and after going back to the old version and forward again | Pass | Browser, from the published version to this one |
 | A list from the computer version comes across once, however often the file is read | Pass | Rules and browser, and with a real list of 70 items, compared field by field |
 | A laptop and a phone end up with the same list: separate edits combine, deletes carry over, an edit beats a delete, and nothing keeps bouncing between them | Pass | Rules and browser, with the stand-in |

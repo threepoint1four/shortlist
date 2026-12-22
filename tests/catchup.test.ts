@@ -6,7 +6,7 @@ import { classify, ingestEmail, scanGmail, type Email } from "../server/gmail.ts
 import { commit, exportCsv, guessMapping, parseCsv, parseXlsx, preview, storeImport } from "../server/importer.ts";
 import { finishConnect, startConnect } from "../server/google.ts";
 import { DEFAULTS, getSettings, saveSettings, setRaw } from "../server/settings.ts";
-import { due, execute } from "../server/scheduler.ts";
+import { due, execute, runNow, startOver } from "../server/scheduler.ts";
 import { UncertainSend } from "../server/context.ts";
 
 const setup = async () => { const m = makeCtx(); return { ...m, api: await client(m.ctx) }; };
@@ -146,6 +146,15 @@ describe("schedule", () => {
     expect(await execute(ctx, "reminders", "2027-01-11T10")).toBeNull();
     clock.now = new Date("2027-01-11T11:59:00Z"); expect(due(ctx).map((d) => d.kind)).not.toContain("discovery");
     clock.now = new Date("2027-01-11T12:00:00Z"); expect(due(ctx)).toContainEqual({ kind: "discovery", slot: "2027-01-11" });
+  });
+  test("in the browser version, work cut off by closing the page starts over the next time it's opened", async () => {
+    const { ctx } = await setup(), cut = (id: string, slot: string, status: string) => insert(ctx.db, "runs", { id, kind: "discovery", slot, status, started_at: "2027-01-11T14:59:00.000Z", lease_until: status === "running" ? "2027-01-11T15:19:00.000Z" : null });
+    cut("a", "listings:today", "running"); cut("b", "listings:yesterday", "done");
+    insert(ctx.db, "jobs", { id: "j", kind: "extract", payload: "{}", run_after: "2027-01-11T14:59:00.000Z", attempts: 1, lease_until: "2027-01-11T15:02:00.000Z", created_at: "2027-01-11T14:59:00.000Z" });
+    expect(await execute(ctx, "discovery", "listings:today")).toBeNull(); await expect(runNow(ctx, "discovery")).rejects.toThrow("already running");
+    startOver(ctx.db);
+    expect(one(ctx.db, "SELECT attempts, lease_until FROM jobs")).toEqual({ attempts: 0, lease_until: null });
+    expect(await execute(ctx, "discovery", "listings:today")).toMatchObject({ status: "done" }); expect(await execute(ctx, "discovery", "listings:yesterday")).toBeNull();
   });
   test("the address is verified by code before anything can be sent", async () => {
     const { ctx, api, sent } = await setup();

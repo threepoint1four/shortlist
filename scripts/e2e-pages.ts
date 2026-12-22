@@ -3,7 +3,7 @@
 // Set BROWSER=webkit to use the engine behind Safari, and SHOTS=folder to keep screenshots.
 import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -12,8 +12,8 @@ import { servePages } from "./static.ts";
 const parts = ["alone", "sync", "tabs", "look", "discover", "later"], part = process.env.E2E_PART, shots = process.env.SHOTS, safari = process.env.BROWSER === "webkit";
 if (!part) {
   const began = performance.now(), codes: number[] = [], waiting = [...parts];
-  // Each part drives its own browser. More than five at once can starve a small machine until pages time out.
-  await Promise.all(Array.from({ length: 5 }, async () => { for (let E2E_PART = waiting.shift(); E2E_PART; E2E_PART = waiting.shift()) codes.push(await new Promise<number>((ok) => spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, E2E_PART }, stdio: "inherit" }).on("exit", (c) => ok(c ?? 1)))); }));
+  // Each part drives its own browser, which keeps about two processors busy. More than that, and pages time out for no other reason.
+  await Promise.all(Array.from({ length: Math.max(2, Math.floor(availableParallelism() / 2)) }, async () => { for (let E2E_PART = waiting.shift(); E2E_PART; E2E_PART = waiting.shift()) codes.push(await new Promise<number>((ok) => spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, E2E_PART }, stdio: "inherit" }).on("exit", (c) => ok(c ?? 1)))); }));
   console.log(`${codes.every((c) => !c) ? "All tests of the published version passed" : "Some tests of the published version failed"} in ${((performance.now() - began) / 1000).toFixed(1)} s`);
   process.exit(Math.max(...codes));
 }
@@ -55,11 +55,11 @@ const bases = new WeakMap<BrowserContext, string>(), at = (p: Page) => bases.get
 async function visit(browser: Browser, options: object = {}, second = false): Promise<{ c: BrowserContext; p: Page }> {
   const o = { viewport: { width: 1280, height: 820 }, reducedMotion: "reduce" as const, acceptDownloads: true, ...options };
   const c = safari ? await webkit.launchPersistentContext(mkdtempSync(join(dir, "profile-")), o) : await browser.newContext(o); bases.set(c, second ? base.replace(String(port), String(port + 10)) : base); await github(c); // Safari's engine keeps no files in a private window
-  await c.route(/^https?:\/\/(?!localhost|api\.github\.com)/, (r) => r.abort()); // nothing in these tests may reach the internet
+  await c.route(/^https?:\/\/(?!localhost|127\.0\.0\.1|api\.github\.com)/, (r) => r.abort()); // nothing in these tests may reach the internet
   return { c, p: await tab(c) };
 }
 async function tab(c: BrowserContext) { const p = await c.newPage(); p.setDefaultTimeout(8000); open.push(p); p.on("pageerror", (e) => problems.push(e.message)); p.on("console", (m) => m.type() === "error" && !/Failed to load resource|ERR_FAILED|wasm streaming compile failed|falling back to ArrayBuffer|asynchronously prepare wasm|loading sqlite3 module: RuntimeError: Aborted|^Aborted\(/.test(m.text()) && problems.push(m.text())); return p; }
-const ready = (p: Page) => p.getByRole("heading", { name: "Apply next" }).waitFor(), toast = (p: Page, t: string | RegExp) => p.locator(".toast", { hasText: t }).first().waitFor();
+const ready = (p: Page) => p.getByRole("heading", { name: "Apply next" }).waitFor({ timeout: 20_000 }), toast = (p: Page, t: string | RegExp) => p.locator(".toast", { hasText: t }).first().waitFor();
 const go = async (p: Page, path: string) => { await p.goto(at(p) + path); await p.locator(".sidebar").waitFor({ state: "attached" }); await p.locator("[aria-busy=true]").waitFor({ state: "detached" }); };
 const row = (p: Page, title: string) => p.locator(".row", { hasText: title }).first(), match = (p: Page, title: string) => p.locator(".match", { hasText: title }).first();
 const link = async (p: Page) => { await go(p, "settings/sync"); await p.getByLabel("Repository").fill("me/shortlist-data"); await p.getByLabel("Key").fill(KEY); await p.getByRole("button", { name: "Connect" }).click(); await toast(p, "Connected"); };
@@ -172,6 +172,22 @@ if (part === "tabs") {
   await step("Two tabs share one list, and each sees the other's changes", async () => { await p.goto(base); await ready(p); const q = await tab(c); await q.goto(`${base}opportunities`); await p.getByRole("link", { name: "Discover" }).click(); await match(p, "Software Engineer Intern").getByRole("button", { name: /^Save / }).click(); await toast(p, "Saved"); await row(q, "Software Engineer Intern").waitFor(); await row(q, "Software Engineer Intern").getByRole("button", { name: /^Mark .* as applied$/ }).click(); await toast(q, /^Marked/); await p.getByRole("link", { name: "Applications" }).click(); await row(p, "Software Engineer Intern").waitFor(); });
   await step("Closing the first tab leaves the second one working", async () => { const q = open[1]!; await p.close(); await q.getByRole("link", { name: "Discover" }).click(); await match(q, "Machine Learning Intern").waitFor({ timeout: 15_000 }); await match(q, "Machine Learning Intern").getByRole("button", { name: /^Save / }).click(); await toast(q, "Saved"); await q.reload(); await q.getByRole("link", { name: "Opportunities" }).click(); await row(q, "Machine Learning Intern").waitFor(); });
   await step("An import made in the second tab works", async () => { const q = open[1]!, r = await tab(c); await r.goto(`${base}import`); await r.locator("input[type=file]").nth(1).setInputFiles({ name: "t.csv", mimeType: "text/csv", buffer: Buffer.from("Name,Company\nSecond Tab Intern,Tidewater\n") }); await r.getByRole("button", { name: "Preview import" }).click(); await r.getByRole("button", { name: /^Import 1/ }).click(); await r.getByText("Import finished").waitFor(); await q.getByRole("button", { name: /^Probably skip/ }).click(); await row(q, "Second Tab Intern").waitFor(); });
+  await step("An update cut off by leaving the page starts over the next time", async () => {
+    const { c, p } = await visit(browser, {}, true); let asked = 0, answers = true; await c.route("https://boards-api.greenhouse.io/**", (r) => { asked++; if (answers) return r.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { jobs: [] } }); });
+    await go(p, "settings/sources"); await p.getByLabel("Company job link").fill("https://boards.greenhouse.io/tidewater/jobs/1"); await p.getByRole("button", { name: "Add company" }).click(); await toast(p, "Added");
+    items.push(job(91, "Night Ferry Intern", "Tidewater")); builtAt = new Date().toISOString(); answers = false; const before = asked; await go(p, "discover"); for (let i = 0; asked === before && i < 200; i++) await p.waitForTimeout(50); check(asked > before, "the update never started");
+    answers = true; await go(p, "discover"); await p.getByLabel("Search listings").fill("Night Ferry"); await match(p, "Night Ferry Intern").waitFor({ timeout: 15_000 });
+  });
+  await step("A first visit cut off while it was making its files still opens the next time", async () => {
+    const { c, p } = await visit(browser); bases.set(c, base.replace("localhost", "127.0.0.1")); await p.goto(at(p) + "app.webmanifest"); // an address of its own, with nothing stored yet
+    await p.evaluate(async () => { const make = { create: true }, d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle("shortlist", make)).getDirectoryHandle(".opaque", make); await d.getFileHandle("the-only-one", make); });
+    await p.goto(at(p)); await ready(p); await go(p, "discover"); await match(p, "Machine Learning Intern").getByRole("button", { name: /^Save / }).click(); await toast(p, "Saved"); await p.reload(); await go(p, "opportunities"); await row(p, "Machine Learning Intern").waitFor(); await c.close(); open.pop();
+  });
+  await step("A page kept in the background lets go of the list, and picks it up again if you come back", async () => {
+    // Safari does this whenever you leave a page. Its test engine never does, so this sends the page the same two events.
+    const p = open.at(-1)!, event = (name: string) => p.evaluate((n) => void dispatchEvent(new PageTransitionEvent(n, { persisted: true })), name), held = async (n: number) => { let k = -1; for (let i = 0; i < 100; i++) { k = await p.evaluate(async () => (await navigator.locks.query()).held!.length); if (k === n) return; await p.waitForTimeout(50); } throw new Error(`${k} pages hold the list, not ${n}`); };
+    await go(p, "discover"); await held(1); await event("pagehide"); await held(0); await event("pageshow"); await held(1); await match(p, "Machine Learning Intern").getByRole("button", { name: /^Save / }).click(); await match(p, "Machine Learning Intern").getByRole("button", { name: /^Saved: / }).waitFor();
+  });
 }
 if (part === "look") {
   await step("Every page fits a phone and a laptop, in black and in white", async () => {

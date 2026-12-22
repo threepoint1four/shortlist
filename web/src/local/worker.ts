@@ -7,7 +7,7 @@ import type { Config } from "../../../server/config.ts";
 import { insert, migrate, one, type DB } from "../../../server/db.ts";
 import { catchUp, rescore } from "../../../server/discovery.ts";
 import { body, dataRoutes, eraseAll, settingsView, showError } from "../../../server/routes.ts";
-import { due, execute, runJobs, runNow } from "../../../server/scheduler.ts";
+import { due, execute, runJobs, runNow, startOver } from "../../../server/scheduler.ts";
 import { UserError, getRaw, setRaw } from "../../../server/settings.ts";
 import { today } from "../../../server/context.ts";
 import { boardFetch } from "./fetch.ts";
@@ -29,6 +29,8 @@ const say = (n: Note) => bus.postMessage(n), changed = () => { page({ changed: t
 
 // ---------- the database ----------
 
+/** How many files the database gets. They're counted at every start, because a first visit that's cut off can leave too few to ever save anything. */
+const FILES = 6;
 /** The database program is a download of its own, so a dropped connection gets a few more tries. */
 async function engine() {
   for (let i = 0; ; i++) try { return await sqlite3InitModule(); } catch { if (i === 3) throw new Error("download"); await new Promise((r) => setTimeout(r, 500 * 2 ** i)); }
@@ -38,7 +40,7 @@ async function open(): Promise<{ db: DB; kept: boolean }> {
   let raw, kept = true;
   try {
     // A tab that just closed can take a moment to let go of the files.
-    for (let i = 0; ; i++) try { const pool = await sqlite.installOpfsSAHPoolVfs({ name: `shortlist${i || ""}`, directory: "/shortlist", initialCapacity: 6 }); raw = new pool.OpfsSAHPoolDb("/shortlist.db"); break; } catch (e) { if (i === 6 || !navigator.storage?.getDirectory) throw e; await new Promise((r) => setTimeout(r, 250 * (i + 1))); }
+    for (let i = 0; ; i++) try { const pool = await sqlite.installOpfsSAHPoolVfs({ name: `shortlist${i || ""}`, directory: "/shortlist", initialCapacity: FILES }); await pool.reserveMinimumCapacity(FILES); raw = new pool.OpfsSAHPoolDb("/shortlist.db"); break; } catch (e) { if (i === 6 || !navigator.storage?.getDirectory) throw e; await new Promise((r) => setTimeout(r, 250 * (i + 1))); }
   } catch (e) { console.warn("This browser can't keep a database here:", (e as Error).message); raw = new sqlite.oo1.DB(":memory:"); kept = false; }
   const db = wrap(raw as never);
   db.exec("PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;");
@@ -56,7 +58,7 @@ async function lead() {
     read: files.reader(() => ctx),
   };
   const claim = () => { if (!one(db, "SELECT 1 FROM account")) insert(db, "account", { id: 1, password_hash: "", created_at: ctx.now().toISOString() }); }; // some rules wait for an account to exist
-  claim();
+  claim(); startOver(db);
 
   // ----- syncing -----
   let timer: ReturnType<typeof setTimeout> | undefined, busy: Promise<unknown> | null = null, dirty = false, tries = 0, pulledAt = 0;

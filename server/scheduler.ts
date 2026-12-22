@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { iso, today, type Ctx } from "./context.ts";
-import { all, insert, newId, one, patch, run } from "./db.ts";
+import { all, insert, newId, one, patch, run, type DB } from "./db.ts";
 import { getSettings } from "./settings.ts";
 import { runDiscovery } from "./discovery.ts";
 import { runReminders } from "./notify.ts";
@@ -35,6 +35,8 @@ export function claim(ctx: Ctx, kind: RunKind, slot: string): string | null {
     return r.id as string;
   })();
 }
+/** For the browser version, where only one page at a time can open the database. Work still marked as under way was cut off when its page closed, so it starts over. */
+export const startOver = (db: DB) => { db.exec("DELETE FROM runs WHERE status='running'; UPDATE jobs SET lease_until=NULL, attempts=attempts-1 WHERE lease_until IS NOT NULL"); };
 export async function execute(ctx: Ctx, kind: RunKind, slot: string): Promise<{ status: string; summary: string } | null> {
   const id = claim(ctx, kind, slot);
   if (!id) return null;
